@@ -7,3 +7,7 @@ child plays, marks each note, and gives the results back to Cello Star to paste 
 computer, and the page sends nothing anywhere.
 
 Music notation is drawn with VexFlow (MIT licence, notice kept in the page).
+
+The cello you hear is "real cello notes" by flcellogrl on freesound.org (pack 12408), as kept in
+nbrosowsky/tonejs-instruments under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). The notes were trimmed,
+cleared of low rumble and levelled for this page.
