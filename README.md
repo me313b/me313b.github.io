@@ -1,0 +1,9 @@
+# Cello Star practice room
+
+The practice room for Cello Star, a cello teacher for a young beginner that runs in Claude.
+
+Cello Star opens this page with the day's practice in the link. The page listens through the microphone while the
+child plays, marks each note, and gives the results back to Cello Star to paste in. The sound never leaves the
+computer, and the page sends nothing anywhere.
+
+Music notation is drawn with VexFlow (MIT licence, notice kept in the page).
