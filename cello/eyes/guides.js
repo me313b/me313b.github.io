@@ -21,12 +21,14 @@ function ring(x, p, r, colour) { x.beginPath(); x.setLineDash([]); x.strokeStyle
 
 /**
  * @param {HTMLCanvasElement} canvas
- * @param {{W, H, b, cello, bow, lean, told, host}} s the picture's size, the body (null when not seen), the cello, the
+ * @param {{W, H, tf?, b, cello, bow, lean, told, host}} s the picture's size, the crop's place in it ({k, ox, oy}), the body (null when not seen), the cello, the
  *   bow, the cello's smoothed lean, the told state of each check
  */
 export function drawGuides(canvas, s) {
   if (canvas.width !== s.W || canvas.height !== s.H) { canvas.width = s.W; canvas.height = s.H; }
-  const x = canvas.getContext('2d'); x.clearRect(0, 0, s.W, s.H);
+  const x = canvas.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, s.W, s.H);
+  // the body, the cello and the bow are in the crop's pixels (auto framing): place them on the camera's picture
+  if (s.tf) x.setTransform(s.tf.k, 0, 0, s.tf.k, s.tf.ox, s.tf.oy);
   const b = s.b; if (!b) return;
   const sw = b.sw, up = b.up, sm = b.shoulderMid, told = s.told || {}, hi = star(s.host);
   const w = Math.max(2, sw / 40);

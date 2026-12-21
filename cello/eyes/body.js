@@ -10,6 +10,7 @@
 export const LM = Object.freeze({
   nose: 0, lEar: 7, rEar: 8, lShoulder: 11, rShoulder: 12, lElbow: 13, rElbow: 14, lWrist: 15, rWrist: 16,
   lPinky: 17, rPinky: 18, lIndex: 19, rIndex: 20, lThumb: 21, rThumb: 22, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26,
+  lAnkle: 27, rAnkle: 28,
 });
 
 export const deg = (r) => (r * 180) / Math.PI;
@@ -92,5 +93,30 @@ export function measures(b) {
     lUpper: upper(b.lShoulder, b.lElbow), lFore: fore(b.lElbow, b.lWrist),
     lHandUp: along(b.lHand), rHandUp: along(b.rHand),
     shoulderTilt: b.shoulderTilt,
+    ...posture(b),
   };
+}
+
+/**
+ * The rest of his posture from the front: the head's tilt, the neck's length, and his feet.
+ *  headTilt  the line between his ears against the line of his shoulders (degrees; 0 level)
+ *  neck      how far his ears are above his shoulders, in head widths (ear to ear): it shortens when the shoulders
+ *            creep up (tension) and when he slumps
+ *  noseEar   how far his nose is below his ears, in head widths (it grows when his head tips forward, not when his
+ *            shoulders rise)
+ *  feetGap   his ankles apart, in hip widths (null when his feet are not seen); feetCrossed: true when the ankles have
+ *            changed sides against the knees (legs crossed)
+ */
+export function posture(b) {
+  const ears = Math.hypot(b.lEar.x - b.rEar.x, b.lEar.y - b.rEar.y) || 1, earMid = { x: (b.lEar.x + b.rEar.x) / 2, y: (b.lEar.y + b.rEar.y) / 2 };
+  const up = b.up, sm = b.shoulderMid;
+  const neck = ((earMid.x - sm.x) * up.x + (earMid.y - sm.y) * up.y) / ears, noseEar = ((earMid.x - b.nose.x) * up.x + (earMid.y - b.nose.y) * up.y) / ears;
+  const headTilt = wrap(deg(Math.atan2(b.lEar.y - b.rEar.y, b.lEar.x - b.rEar.x)) - b.shoulderTilt);
+  let feetGap = null, feetCrossed = null;
+  if (seen(b, b.lAnkle, 0.7) && seen(b, b.rAnkle, 0.7) && seen(b, b.lKnee, 0.7) && seen(b, b.rKnee, 0.7) && b.lHip.v >= 0.5 && b.rHip.v >= 0.5) {
+    const hipW = Math.hypot(b.lHip.x - b.rHip.x, b.lHip.y - b.rHip.y) || 1;
+    feetGap = Math.abs(b.lAnkle.x - b.rAnkle.x) / hipW;
+    feetCrossed = Math.sign(b.lAnkle.x - b.rAnkle.x) !== Math.sign(b.lKnee.x - b.rKnee.x);
+  }
+  return { headTilt, neck, noseEar, feetGap, feetCrossed };
 }

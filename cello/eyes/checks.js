@@ -11,10 +11,13 @@
      cello     the cello's lean while he plays: its neck towards his left shoulder, not over to his right, not lying over
      straight  a straight bow: parallel to the bridge as far as a camera in front can tell
      bowarm    the bow arm's level: the elbow off his side and not under the hand
-     elbow     the left elbow up, not hanging at his side while the hand is on the neck */
+     elbow     the left elbow up, not hanging at his side while the hand is on the neck
+     level     his shoulders down and level (one not hunched up)
+     feet      both feet on the floor, apart, not crossed (only when his feet are in view) */
 import { wrap } from './body.js';
+import { headForward } from './view.js';
 
-export const KEYS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow']);
+export const KEYS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet']);
 
 /** The numbers each verdict rests on (docs/api/eyes.md says where they come from). */
 export const LIMITS = Object.freeze({
@@ -23,6 +26,8 @@ export const LIMITS = Object.freeze({
   straight: { margin: 12, okMargin: 8 },       // degrees beyond what a straight bow can look like (see bowOff)
   bowarm: { tucked: 20, under: 25, okTucked: 28, okUnder: 12 }, // upper arm out from his side (good 37 to 68); elbow below the hand (good -62 to 11)
   elbow: { fix: 7, ok: 12 },                   // left upper arm out from his side while the hand is up (good 15 to 40; hanging 8)
+  level: { fix: 15, ok: 10 },                  // the shoulder line's tilt, degrees (films -2 to 3, good stills -11 to -6, a bow arm hunched up -21)
+  feet: { together: 0.6, ok: 1 },              // ankles apart in hip widths (films 2 to 2.8); crossed legs always a fix
 });
 
 const V = (state, value, why = '') => ({ state, value, why });
@@ -82,6 +87,14 @@ export function verdicts(f) {
         : m.rUpper >= L.bowarm.okTucked && m.rFore <= L.bowarm.okUnder ? V('ok', m.rUpper) : UNSURE('between');
     }
   }
+  // shoulders level (the laptop stands level on its table, so the picture's level is the room's)
+  if (vis(b.lShoulder, b.rShoulder)) {
+    const a = Math.abs(m.shoulderTilt);
+    out.level = a > L.level.fix ? V('fix', m.shoulderTilt, 'tilt') : a < L.level.ok ? V('ok', m.shoulderTilt) : UNSURE('between');
+  }
+  // feet, only when they are in view
+  if (m.feetGap == null) out.feet = UNSURE('feet');
+  else out.feet = m.feetCrossed ? V('fix', m.feetGap, 'crossed') : m.feetGap < L.feet.together ? V('fix', m.feetGap, 'together') : m.feetGap >= L.feet.ok ? V('ok', m.feetGap) : UNSURE('between');
   // the left elbow, while his left hand is up on the neck
   if (vis(b.lShoulder, b.lElbow, b.lWrist)) {
     const up = m.lHandUp > -0.7 && m.lFore > 20;
@@ -90,8 +103,28 @@ export function verdicts(f) {
   return out;
 }
 
+/** Sitting tall from the side: degrees his head has gone forward of his back's line (tall about 0 to -5, slumped 40). */
+export const SIDE_TALL = Object.freeze({ fix: 25, ok: 12 });
+
+/**
+ * Verdicts for one look, made only where the view can measure them (view.js): a check its view cannot measure is
+ * 'unsure' with why 'view:<name>'. Seen from the side, sitting tall is judged from how far his head is forward of
+ * his back instead.
+ * @param {object} f as verdicts()
+ * @param {{view: string, can: object}} vw viewOf(f.b)
+ */
+export function viewVerdicts(f, vw) {
+  const v = verdicts(f);
+  for (const k of KEYS) if (!vw || !vw.can[k]) v[k] = { state: 'unsure', value: null, why: 'view:' + (vw ? vw.view : 'nobody') };
+  if (vw && vw.view === 'side' && vw.can.tall) {
+    const fwd = headForward(f.b);
+    v.tall = fwd == null ? { state: 'unsure', value: null, why: 'hips' } : fwd > SIDE_TALL.fix ? { state: 'fix', value: fwd, why: 'slump' } : fwd < SIDE_TALL.ok ? { state: 'ok', value: fwd, why: '' } : { state: 'unsure', value: fwd, why: 'between' };
+  }
+  return v;
+}
+
 /** How long a verdict must hold before it is told (seconds), per check. */
-export const HOLD = Object.freeze({ tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4 });
+export const HOLD = Object.freeze({ tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4, level: 5, feet: 5 });
 
 /**
  * Tells things rarely: a check's state changes only when its verdicts have held, a remark to change something

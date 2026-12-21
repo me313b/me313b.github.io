@@ -7,6 +7,8 @@ const FIX = Object.freeze({
   straight: { up: 'Keep the bow straight, like a train on its track.', down: 'Keep the bow straight, like a train on its track.' },
   bowarm: { tucked: 'Let your bow elbow float away from your side.', under: 'Lift your bow elbow a little, level with your hand.' },
   elbow: { low: 'Lift your left elbow a little, like a wing.' },
+  level: { tilt: 'Let both shoulders rest down, nice and level.' },
+  feet: { crossed: 'Put both feet flat on the floor, a little apart.', together: 'Put both feet flat on the floor, a little apart.' },
 });
 const OK = Object.freeze({
   tall: 'Lovely and tall.',
@@ -14,6 +16,8 @@ const OK = Object.freeze({
   straight: 'Nice straight bow.',
   bowarm: 'Good bow arm.',
   elbow: 'Good left elbow.',
+  level: 'Lovely relaxed shoulders.',
+  feet: 'Good strong feet.',
 });
 
 /** The words for a told change ({key, state, why, from}); '' when there is nothing to say. Praise only follows a fix. */
@@ -24,12 +28,23 @@ export function wordsFor(change) {
   return '';
 }
 
-/** What to do when the picture is not good enough (for onStatus), by framing()'s why. */
-export const VIEW_WORDS = Object.freeze({
-  nobody: 'I cannot see you yet. Sit in front of the camera with your cello.',
-  cut: 'Move back a little so I can see your head and both arms.',
-  far: 'Come a little closer to the camera.',
-  near: 'Move back a little so I can see all of you.',
-  side: 'Turn to face the camera, the way you sit to play.',
-  dark: 'It is a bit dark. More light on you helps me see.',
-});
+/**
+ * For the grown ups, after practice: what the camera could and could not see in a take (or a day), from a pose
+ * timeline's summary ({seen: seconds per view, checks}). Plain sentences, never shown to him.
+ * @param {{seen: Object<string, number>, checks?: {key, judged}[]}} summary
+ * @returns {string[]}
+ */
+export function cameraSaw(summary) {
+  const seen = (summary && summary.seen) || {}, total = Object.values(seen).reduce((a, b) => a + (b || 0), 0), out = [];
+  if (!(total > 0)) return ['The camera did not film this.'];
+  const share = (v) => (seen[v] || 0) / total, secs = (v) => Math.round(seen[v] || 0);
+  if (share('nobody') >= 0.6) return ['Nobody was in view of the camera, so no posture checks were made.'];
+  if (share('head') >= 0.6) return ['Only his head was in view, so no posture checks were made.'];
+  if (share('side') >= 0.5) out.push('The camera saw him from the side, so only sitting tall was checked.');
+  else if (share('angled') >= 0.5) out.push('The camera saw him at an angle, so only sitting tall was checked.');
+  else if (share('front') >= 0.5) out.push('The camera saw him well from the front for ' + secs('front') + ' of ' + Math.round(total) + ' seconds.');
+  if (share('partly') >= 0.15) out.push('For ' + secs('partly') + ' seconds an arm was out of view, so that arm was not checked then.');
+  if (share('head') >= 0.15 && share('head') < 0.6) out.push('For ' + secs('head') + ' seconds only his head was in view.');
+  if (share('nobody') >= 0.15 && share('nobody') < 0.6) out.push('For ' + secs('nobody') + ' seconds nobody was in view.');
+  return out;
+}
