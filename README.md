@@ -13,3 +13,6 @@ so the room plays the same cello as Cello Star; those recordings stay in the vis
 stored on this site. Otherwise the cello you hear is "real cello notes" by flcellogrl on freesound.org (pack 12408), as kept in
 nbrosowsky/tonejs-instruments under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). The notes were trimmed,
 cleared of low rumble and levelled for this page.
+
+The camera mirror (it opens only when asked, and the picture never leaves the computer) uses MediaPipe Pose by
+Google (Apache License 2.0; the licence and notice are in cello/eyes/). Its model files load only when the mirror opens.
