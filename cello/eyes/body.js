@@ -51,7 +51,7 @@ export function seen(b, p, minVis = 0.6, edge = 0.02) {
 
 /**
  * Where he is in the picture, and whether the picture is good enough to judge anything.
- * @returns {{ok: boolean, why: string}} why: 'nobody' | 'far' | 'near' | 'side' | 'cut' | ''
+ * @returns {{ok: boolean, why: string}} why: 'nobody' | 'far' | 'near' | 'cut' | ''
  */
 export function framing(b) {
   if (!b) return { ok: false, why: 'nobody' };
@@ -60,12 +60,12 @@ export function framing(b) {
   if (!seen(b, b.lShoulder, 0.6) || !seen(b, b.rShoulder, 0.6) || !seen(b, b.nose, 0.6)) return { ok: false, why: 'cut' };
   // his whole head in the picture: room above the nose for the top of his head
   if (b.nose.y < 0.25 * b.sw) return { ok: false, why: 'cut' };
-  const rel = b.sw / b.W;
+  // his size: the shoulders' width from the front, three quarters of his back's length from the side (where the
+  // shoulders look narrow)
+  const torso = b.lHip.v >= 0.5 && b.rHip.v >= 0.5 ? dist(b.shoulderMid, mid(b.lHip, b.rHip)) : 0, rel = Math.max(b.sw, 0.75 * torso) / b.W;
   if (rel < 0.1) return { ok: false, why: 'far' };
   if (rel > 0.55) return { ok: false, why: 'near' };
-  // side on: the shoulders look narrow next to the head (ear to ear is about half a shoulder width from the front)
-  const ears = dist(b.lEar, b.rEar);
-  if (b.sw < ears * 1.25) return { ok: false, why: 'side' };
+  // (side on is a view of its own since round 6: view.js decides which checks it can make)
   return { ok: true, why: '' };
 }
 
@@ -106,6 +106,7 @@ export function measures(b) {
  *            shoulders rise)
  *  feetGap   his ankles apart, in hip widths (null when his feet are not seen); feetCrossed: true when the ankles have
  *            changed sides against the knees (legs crossed)
+ *  yaw       the head turned towards his left (+) or right (-), in head widths (round 6, `look`)
  */
 export function posture(b) {
   const ears = Math.hypot(b.lEar.x - b.rEar.x, b.lEar.y - b.rEar.y) || 1, earMid = { x: (b.lEar.x + b.rEar.x) / 2, y: (b.lEar.y + b.rEar.y) / 2 };
@@ -118,5 +119,8 @@ export function posture(b) {
     feetGap = Math.abs(b.lAnkle.x - b.rAnkle.x) / hipW;
     feetCrossed = Math.sign(b.lAnkle.x - b.rAnkle.x) !== Math.sign(b.lKnee.x - b.rKnee.x);
   }
-  return { headTilt, neck, noseEar, feetGap, feetCrossed };
+  // the head turned (nose off the middle of the ears, along his shoulders, in head widths): + towards his left, where
+  // his left hand is (the camera's picture is not mirrored: his left is on the picture's right, seen from the front)
+  const yaw = ((b.nose.x - earMid.x) * -up.y + (b.nose.y - earMid.y) * up.x) / ears;
+  return { headTilt, neck, noseEar, feetGap, feetCrossed, yaw };
 }

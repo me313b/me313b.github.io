@@ -6,12 +6,21 @@
    too). Shape: docs/api/eyes.md section 5. */
 import { bodyFrom, measures, LM } from './body.js';
 import { viewOf, headForward, VIEW_CODE, MEASURABLE } from './view.js';
+import { NEUTRAL } from './checks.js';
+import { DRILLS, drillOf } from './drill.js';
 
 export const TIMELINE_VERSION = 1;
+/** Which version of the checks judged a timeline (in every summary), so an audit can tell. 6.1: live, the look the
+    hand model sits out keeps the hand's frame from one look before (hands.js HandCarry), so `hand` can be told in a
+    played take; the rules themselves are 6.0's. */
+export const CHECKS_VERSION = 'eyes 6.1';
+/** The version for a take filmed in a warm up hand drill (drill.js): its checks were judged from the pose alone, so its
+    moments and the grown ups' taps on them are kept apart from a played take's. */
+export const DRILL_VERSION = 'eyesdrill 6.1';
 /** The landmarks kept, in this order (BlazePose names; his right arm is the bow arm). */
 export const POINTS = Object.freeze(['nose', 'lEar', 'rEar', 'lShoulder', 'rShoulder', 'lElbow', 'rElbow', 'lWrist', 'rWrist', 'lHip', 'rHip']);
 /** The checks in a timeline: posture (tall, cello, straight, bowarm, elbow, level, feet) and the bow arm's path. */
-export const CHECKS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet', 'path']);
+export const CHECKS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet', 'away', 'look', 'home', 'hand', 'path']);
 const SURE = { high: 0.9, medium: 0.7, low: 0.5 };
 const r1 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);
 const r0 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x));
@@ -23,8 +32,8 @@ const r0 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x));
  *   const json = tl.toJSON({takeId, from, to});
  */
 export class Timeline {
-  constructor({ cam = { w: 640, h: 360 }, crop = { w: 256, h: 320 }, hz = 10 } = {}) {
-    this.cam = cam; this.crop = crop; this.hz = hz; this.looks = [];
+  constructor({ cam = { w: 640, h: 360 }, crop = { w: 256, h: 320 }, hz = 10, camera = 'front', drill = null } = {}) {
+    this.cam = cam; this.crop = crop; this.hz = hz; this.looks = []; this.camera = camera; this.drill = drillOf(drill);
   }
   /**
    * @param {{t: number, lm: number[][]|null, box?: {x, y, w, h}, verdicts?: object, bow?: number|null, cello?: number|null,
@@ -43,13 +52,16 @@ export class Timeline {
     const t0 = from != null ? from : L.length ? L[0].t : 0, t1 = to != null ? to : L.length ? L[L.length - 1].t : t0;
     const n = Math.max(0, Math.floor((t1 - t0) * hz + 1e-6) + 1), { w: CW, h: CH } = this.cam;
     const out = {
-      v: TIMELINE_VERSION, kind: 'pose', takeId, clock: 'tape', hz, t0: Math.round(t0 * 1000) / 1000, n,
+      v: TIMELINE_VERSION, kind: 'pose', takeId, camera: this.camera, clock: 'tape', hz, t0: Math.round(t0 * 1000) / 1000, n,
       clockSd, cam: { w: CW, h: CH }, crop: { w: this.crop.w, h: this.crop.h }, points: POINTS.slice(),
       pts: [], vis: [], box: [], view: '', sound: '',
-      m: { headUp: [], fwd: [], rUpper: [], rFore: [], lUpper: [], lFore: [], bow: [], cello: [], tilt: [], headTilt: [], neck: [], noseEar: [], sway: [], feetGap: [] },
+      m: { headUp: [], fwd: [], rUpper: [], rFore: [], lUpper: [], lFore: [], bow: [], cello: [], tilt: [], headTilt: [], neck: [], noseEar: [], sway: [], feetGap: [], yaw: [], lHandUp: [], gap: [], round: [], flat: [] },
       checks: {}, summary: null,
     };
     for (const k of CHECKS) out.checks[k] = '';
+    // a take filmed in a warm up drill (told at take(), or by hear() while it ran) says which
+    const drill = this.drill || drillOf((L.find((x) => x.drill) || {}).drill);
+    if (drill) out.drill = drill;
     let j = 0;
     for (let i = 0; i < n; i++) {
       const t = t0 + i * step;
@@ -79,10 +91,13 @@ export class Timeline {
       const torso = b ? Math.hypot((b.lHip.x + b.rHip.x) / 2 - b.shoulderMid.x, (b.lHip.y + b.rHip.y) / 2 - b.shoulderMid.y) : 0;
       out.m.sway.push(m && torso > 0 && b.lHip.v >= 0.5 && b.rHip.v >= 0.5 ? r0((b.shoulderMid.x / (0.75 * torso)) * 100) : null);
       out.m.feetGap.push(m && vw.can.feet && m.feetGap != null ? r0(m.feetGap * 100) : null);
+      out.m.yaw.push(m && vw.can.look ? r0(m.yaw * 100) : null); out.m.lHandUp.push(m && vw.can.home ? r0(m.lHandUp * 100) : null);
+      out.m.gap.push(s && vw.can.away && typeof s.gap === 'number' ? r0(s.gap * 100) : null);
+      out.m.round.push(s && vw.can.hand && s.hand && typeof s.hand.round === 'number' ? r0(s.hand.round) : null); out.m.flat.push(s && vw.can.hand && s.hand && typeof s.hand.flat === 'number' ? r0(s.hand.flat) : null);
       for (const k of CHECKS) {
         if (k === 'path') { out.checks.path += vw.can.path ? (s && s.sounding !== false ? 'u' : '-') : '-'; continue; }   // filled in below from the whole take
         const ver = s && s.verdicts && s.verdicts[k];
-        out.checks[k] += !vw.can[k] ? '-' : !ver ? 'u' : ver.state === 'ok' ? 'o' : ver.state === 'fix' ? 'f' : ver.why === 'quiet' ? '-' : 'u';
+        out.checks[k] += !vw.can[k] ? '-' : !ver ? 'u' : ver.state === 'ok' ? 'o' : ver.state === 'fix' ? 'f' : NEUTRAL.has(ver.why) ? '-' : 'u';
       }
     }
     pathCheck(out);
@@ -117,20 +132,22 @@ function pathCheck(out) {
 // per check: how long it could be judged, how much of that was right, and the moments to tell (runs of 'f' that
 // last), each with how sure; per view, how long the camera saw him so
 function summarise(out) {
-  const secs = (c) => Math.round((c / out.hz) * 10) / 10, sum = { seen: {}, checks: [] };
+  const secs = (c) => Math.round((c / out.hz) * 10) / 10, sum = { version: out.drill ? DRILL_VERSION : CHECKS_VERSION, camera: out.camera || 'front', seen: {}, checks: [] };
+  if (out.drill) { sum.drill = out.drill; sum.focus = DRILLS[out.drill].checks.slice(); }   // (the checks the drill is about)
   for (const [name, code] of Object.entries(VIEW_CODE)) sum.seen[name] = secs(out.view.split('').filter((c) => c === code).length);
   sum.unlooked = secs(out.view.split('').filter((c) => c === '?').length);   // moments with no look (the eyes were busy)
-  const HOLDS = { tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4, path: 3 };
+  const HOLDS = { tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4, level: 5, feet: 5, away: 4, look: 3, home: 3, hand: 3, path: 3 };
   for (const k of CHECKS) {
     const c = out.checks[k], judged = c.split('').filter((x) => x === 'o' || x === 'f').length, ok = c.split('').filter((x) => x === 'o').length;
     const moments = [], hold = HOLDS[k] * out.hz;
     for (let i = 0; i < c.length;) {
       if (c[i] !== 'f') { i++; continue; }
-      // a moment runs on through the short rests between notes ('-', not judged) and a little unsure; an 'ok', a long
-      // rest (over 2 s) or too much unsure ends it
+      // a moment runs on through rests and open strings ('-', not judged) and a little unsure; an 'ok', over 4 s with
+      // nothing to judge, or too much unsure ends it
       let j = i, f = 0, u = 0, dash = 0, end = i;
       while (j < c.length && c[j] !== 'o') {
-        if (c[j] === '-') { if (++dash > 2 * out.hz) break; } else { dash = 0; if (c[j] === 'f') { f++; end = j + 1; } else if (++u > (f + u) * 0.25 + 2) break; }
+        // (a long open string or a rest has nothing to judge: up to 4 s of it)
+        if (c[j] === '-') { if (++dash > 4 * out.hz) break; } else { dash = 0; if (c[j] === 'f') { f++; end = j + 1; } else if (++u > (f + u) * 0.25 + 2) break; }
         j++;
       }
       j = Math.max(end, i + 1);

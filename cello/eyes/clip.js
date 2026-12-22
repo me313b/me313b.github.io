@@ -240,3 +240,20 @@ export async function decodeClip(clip, onFrame) {
   } catch { bad = true; }
   return bad && !n ? { ok: false, problem: 'damaged' } : { ok: true, frames: n };
 }
+
+/**
+ * One still from a clip (round 6 snapshots): the frame shown at clip time `t` (seconds from the clip's start; for a
+ * tape time T, t = T - clip.t0), as an ImageBitmap the caller draws and closes. Decodes from the key frame before it.
+ * Resolves {ok: true, bitmap, t} or {ok: false, problem: 'no-decoder' | 'damaged' | 'none'}.
+ */
+export async function frameAt(clip, t) {
+  if (!clip || !Array.isArray(clip.chunks) || !clip.chunks.length) return { ok: false, problem: 'damaged' };
+  let k = 0; for (let i = 0; i < clip.chunks.length; i++) { if (clip.chunks[i].t > t + 1e-6) break; if (clip.chunks[i].key) k = i; }
+  let j = k; while (j + 1 < clip.chunks.length && clip.chunks[j + 1].t <= t + 1e-6) j++;
+  const part = Object.assign({}, clip, { chunks: clip.chunks.slice(k, j + 1) });
+  let got = null, gotT = null;
+  const r = await decodeClip(part, (f, ft) => { if (got) got.close(); got = f; gotT = ft; });
+  if (!r.ok) { if (got) got.close(); return r; }
+  if (!got) return { ok: false, problem: 'none' };
+  try { const bitmap = await createImageBitmap(got); got.close(); return { ok: true, bitmap, t: gotT }; } catch { try { got.close(); } catch { /* gone */ } return { ok: false, problem: 'damaged' }; }
+}

@@ -4,9 +4,10 @@
    the checks that are measurable from that view are made:
 
      front    facing the camera (shoulders square to it)        tall, cello, straight, bowarm, elbow, the bow arm's path,
-                                                                shoulders level, feet (when in view)
+                                                                shoulders level, feet (when in view), look, home, hand
      angled   turned part way (a chair at an angle)             tall
-     side     side on                                           tall (from the side: the head forward of the shoulders)
+     side     side on                                           tall ("proud chest": the head forward of his back, the back's
+                                                                lean), away (the cello's back from his chest)
      partly   head and shoulders in view, an arm out of it      tall, shoulders level, and the checks whose arm is in view
      head     only his head in view                             nothing
      nobody   nobody in view                                    nothing
@@ -21,10 +22,10 @@ export const VIEW_CODE = Object.freeze({ front: 'f', angled: 'a', side: 's', par
 
 /** Which checks each view can measure, and how sure a check from that view can be at best. */
 export const MEASURABLE = Object.freeze({
-  front: { tall: 'high', cello: 'medium', straight: 'medium', bowarm: 'medium', elbow: 'low', path: 'medium', level: 'medium', feet: 'low' },
+  front: { tall: 'high', cello: 'medium', straight: 'medium', bowarm: 'medium', elbow: 'low', path: 'medium', level: 'medium', feet: 'low', look: 'low', home: 'low', hand: 'low' },
   angled: { tall: 'medium' },
-  side: { tall: 'medium' },
-  partly: { tall: 'high', bowarm: 'medium', elbow: 'low', path: 'medium', level: 'medium' },   // only those whose points are in view
+  side: { tall: 'medium', away: 'low' },
+  partly: { tall: 'high', bowarm: 'medium', elbow: 'low', path: 'medium', level: 'medium', look: 'low', home: 'low', hand: 'low' },   // only those whose points are in view
   head: {},
   nobody: {},
 });
@@ -54,25 +55,25 @@ export function viewOf(b) {
   // head and shoulders with both arms out of the picture (a camera close to his face): the model's depth for the
   // shoulders is not to be trusted then, unless it is plainly side on
   if (!rArm && !lArm && depth < 2) {
-    const c = { level: MEASURABLE.partly.level }; if (headIn) c.tall = MEASURABLE.partly.tall;
+    const c = { level: MEASURABLE.partly.level }; if (headIn) { c.tall = MEASURABLE.partly.tall; c.look = MEASURABLE.partly.look; }
     return { view: 'partly', can: c, why: 'arms out of view', yaw, depth };
   }
   let view = 'front';
   const hipsSeen = b.lHip.v >= 0.5 && b.rHip.v >= 0.5, torso = Math.hypot((b.lHip.x + b.rHip.x) / 2 - b.shoulderMid.x, (b.lHip.y + b.rHip.y) / 2 - b.shoulderMid.y);
   if (depth >= 2 || (hipsSeen && torso > 0 && b.sw / torso < 0.4)) view = 'side';
-  else if (depth >= 0.65 || Math.abs(yaw) >= 0.45) view = 'angled';
+  else if (depth >= 0.65) view = 'angled';   // (his body turned; a head turned on a square body is the look check's, round 6)
   const can = Object.assign({}, MEASURABLE[view]);
   if (view === 'front') {
     if (!rArm || !lArm) {
       view = 'partly'; const c = {};
-      if (headIn) c.tall = MEASURABLE.partly.tall;
+      if (headIn) { c.tall = MEASURABLE.partly.tall; c.look = MEASURABLE.partly.look; }
       c.level = MEASURABLE.partly.level;
       if (rArm) { c.bowarm = MEASURABLE.partly.bowarm; c.path = MEASURABLE.partly.path; }
-      if (lArm) c.elbow = MEASURABLE.partly.elbow;
+      if (lArm) { c.elbow = MEASURABLE.partly.elbow; c.home = MEASURABLE.partly.home; c.hand = MEASURABLE.partly.hand; }
       return { view, can: c, why: (!rArm ? 'bow arm' : 'left arm') + ' out of view', yaw, depth };
     }
   }
-  if (!headIn) delete can.tall;
+  if (!headIn) { delete can.tall; delete can.look; }
   return { view, can, why: '', yaw, depth };
 }
 
@@ -89,4 +90,13 @@ export function headForward(b) {
   // forward is the side his nose is on
   const facing = Math.sign(b.nose.x - ear.x) || 1;
   return (neck - back) * facing;
+}
+
+/** Seen from the side: how far his back leans forward of upright (degrees, hips to shoulders; + forward, the way his
+    nose points). Null when the hips are not seen. */
+export function backLean(b) {
+  if (!b || !(b.lHip.v >= 0.5 && b.rHip.v >= 0.5)) return null;
+  const sm = b.shoulderMid, hm = { x: (b.lHip.x + b.rHip.x) / 2, y: (b.lHip.y + b.rHip.y) / 2 };
+  const ear = b.lEar.v >= b.rEar.v ? b.lEar : b.rEar, facing = Math.sign(b.nose.x - ear.x) || 1;
+  return deg(Math.atan2((sm.x - hm.x) * facing, hm.y - sm.y));
 }

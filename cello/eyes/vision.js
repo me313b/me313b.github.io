@@ -340,3 +340,31 @@ export function findBow(img, b, cello, g) {
   }
   return { ok: conf >= 0.6, why: conf >= 0.6 ? '' : 'unclear', angle, dev, line, conf, length: best.far / sw, cross };
 }
+
+/**
+ * Seen from the side: how far the cello's back is from his chest (round 6, `away`). At a few heights across his chest
+ * (from a quarter to three fifths of the way from his shoulders to his hips), the distance from his shoulder joint,
+ * forwards (the way his nose points), to the first of the cello's varnish; the middle of those, in lengths of his back
+ * (hips to shoulders). Null when the cello is not found in front of him.
+ * @returns {{ok: boolean, gap?: number, rows?: number, why?: string}}
+ */
+export function sideGap(img, b) {
+  if (!b || !(b.lHip.v >= 0.5 && b.rHip.v >= 0.5)) return { ok: false, why: 'hips' };
+  const { data, width: W, height: H } = img, sm = b.shoulderMid, hm = { x: (b.lHip.x + b.rHip.x) / 2, y: (b.lHip.y + b.rHip.y) / 2 };
+  const torso = Math.hypot(hm.x - sm.x, hm.y - sm.y); if (!(torso > 15)) return { ok: false, why: 'small' };
+  const ear = b.lEar.v >= b.rEar.v ? b.lEar : b.rEar, facing = Math.sign(b.nose.x - ear.x) || 1;
+  const ds = [];
+  for (let k = 0; k <= 8; k++) {
+    const f = 0.25 + (k / 8) * 0.35, y0 = Math.round(sm.y + (hm.y - sm.y) * f), x0 = sm.x + (hm.x - sm.x) * f;
+    if (y0 < 0 || y0 >= H) continue;
+    let run = 0;
+    for (let d = 0; d <= 1.2 * torso; d += 1) {
+      const x = Math.round(x0 + facing * d); if (x < 0 || x >= W) break;
+      const i = (y0 * W + x) * 4, [h, s, v] = hsv(data[i], data[i + 1], data[i + 2]);
+      if ((h <= 40 || h >= 345) && s >= 0.5 && v >= 0.15 && v <= 0.95) { if (++run >= 3) { ds.push((d - 2) / torso); break; } } else run = 0;
+    }
+  }
+  if (ds.length < 5) return { ok: false, why: 'cello', rows: ds.length };
+  ds.sort((p, q) => p - q);
+  return { ok: true, gap: ds[ds.length >> 1], rows: ds.length };
+}

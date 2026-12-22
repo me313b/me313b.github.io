@@ -58,3 +58,23 @@ export function drawGuides(canvas, s) {
   if (told.bowarm === 'fix') ring(x, b.rElbow, 0.22 * sw, hi);
   if (told.elbow === 'fix') ring(x, b.lElbow, 0.22 * sw, hi);
 }
+
+/**
+ * The Cameras set-up page's guides (round 6, for the grown ups placing a camera): a soft frame where he should be,
+ * and the box round where he is now, its colour saying whether this camera is placed well for its job. No text on
+ * the picture.
+ * @param {HTMLCanvasElement} canvas the camera picture's size
+ * @param {{W, H, box: {x, y, w, h}|null, ok: boolean, role: 'front'|'side', host}} s box: where he is (camera pixels)
+ */
+export function drawSetup(canvas, s) {
+  if (canvas.width !== s.W || canvas.height !== s.H) { canvas.width = s.W; canvas.height = s.H; }
+  const x = canvas.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, s.W, s.H);
+  const w = Math.max(2, s.H / 180);
+  // where he should be: the middle of the picture, head near the top, seat near the bottom
+  const tw = s.role === 'side' ? s.H * 0.75 : s.H * 0.8, th = s.H * 0.9;
+  x.beginPath(); x.setLineDash([w * 4, w * 4]); x.strokeStyle = 'rgba(255,255,255,0.7)'; x.lineWidth = w;
+  x.roundRect ? x.roundRect((s.W - tw) / 2, s.H * 0.05, tw, th, w * 8) : x.rect((s.W - tw) / 2, s.H * 0.05, tw, th); x.stroke(); x.setLineDash([]);
+  if (!s.box) return;
+  x.beginPath(); x.strokeStyle = s.ok ? 'rgba(76,175,120,0.95)' : star(s.host); x.lineWidth = w * 1.5;
+  x.rect(s.box.x, s.box.y, s.box.w, s.box.h); x.stroke();
+}

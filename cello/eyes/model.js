@@ -42,25 +42,48 @@ function loadScript(src) {
   });
 }
 
+/* One pose model for the page, shared by every camera (round 6: a second camera on his left side). The cameras take
+   turns: one look at a time, the next camera's look waits for the one before (so the page is never held by two at
+   once), and the model forgets its tracking when the picture comes from another camera. */
+let shared = null, users = 0, queue = Promise.resolve(), lastKey = null;
+
 /**
  * A pose model, ready. send(source) gives the landmarks of the one person it sees, or null.
- * @param {{complexity?: 0|1}} [opt] 1 (full, the default) is surer about arms; 0 (lite) is lighter
- * @returns {Promise<{send(source): Promise<number[][]|null>, close(): void}>}
+ * @param {{complexity?: 0|1, key?: string}} [opt] complexity 1 (full, the default) is surer about arms; 0 (lite) is
+ *   lighter. `key` names the camera (looks from different keys take turns and do not share tracking)
+ * @returns {Promise<{send(source): Promise<number[][]|null>, reset(): void, close(): void}>}
  */
 export async function openPose(opt = {}) {
   const base = modelBase();
-  if (!globalThis.Pose) { loading = loading || loadScript(base + FILES + 'pose.js'); try { await loading; } catch (err) { loading = null; throw err; } }
-  const Pose = globalThis.Pose;
-  if (typeof Pose !== 'function') throw new Error('pose model missing');
-  const pose = new Pose({ locateFile: (f) => base + FILES + f });
-  pose.setOptions({ modelComplexity: opt.complexity === 0 ? 0 : 1, smoothLandmarks: true, enableSegmentation: false, smoothSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5, selfieMode: false });
-  let last = null;
-  pose.onResults((r) => { last = r && r.poseLandmarks ? r.poseLandmarks.map((p) => [p.x, p.y, p.z, p.visibility == null ? 1 : p.visibility]) : null; });
-  await pose.initialize();
+  if (!shared) shared = (async () => {
+    if (!globalThis.Pose) { loading = loading || loadScript(base + FILES + 'pose.js'); try { await loading; } catch (err) { loading = null; throw err; } }
+    const Pose = globalThis.Pose;
+    if (typeof Pose !== 'function') throw new Error('pose model missing');
+    const pose = new Pose({ locateFile: (f) => base + FILES + f });
+    pose.setOptions({ modelComplexity: opt.complexity === 0 ? 0 : 1, smoothLandmarks: true, enableSegmentation: false, smoothSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5, selfieMode: false });
+    const box = { pose, last: null };
+    pose.onResults((r) => { box.last = r && r.poseLandmarks ? r.poseLandmarks.map((p) => [p.x, p.y, p.z, p.visibility == null ? 1 : p.visibility]) : null; });
+    await pose.initialize();
+    return box;
+  })().catch((err) => { shared = null; throw err; });
+  const box = await shared; users++;
+  const key = opt.key || 'camera' + users;
   let closed = false;
   return {
-    async send(source) { if (closed) return null; last = null; await pose.send({ image: source }); return last; },
-    reset() { try { pose.reset(); } catch { /* fine */ } },
-    close() { if (closed) return; closed = true; try { const p = pose.close(); if (p && p.catch) p.catch(() => {}); } catch { /* gone */ } },
+    send(source) {
+      if (closed) return Promise.resolve(null);
+      const turn = queue.then(async () => {
+        if (closed) return null;
+        if (lastKey !== key) { try { box.pose.reset(); } catch { /* fine */ } lastKey = key; }
+        box.last = null; await box.pose.send({ image: source }); return box.last;
+      });
+      queue = turn.catch(() => null);
+      return turn;
+    },
+    reset() { if (lastKey === key) lastKey = null; },
+    close() {
+      if (closed) return; closed = true; users--;
+      if (users <= 0) { users = 0; const s = shared; shared = null; lastKey = null; if (s) s.then((b) => { try { const p = b.pose.close(); if (p && p.catch) p.catch(() => {}); } catch { /* gone */ } }, () => {}); }
+    },
   };
 }

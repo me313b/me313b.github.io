@@ -13,11 +13,20 @@
      bowarm    the bow arm's level: the elbow off his side and not under the hand
      elbow     the left elbow up, not hanging at his side while the hand is on the neck
      level     his shoulders down and level (one not hunched up)
-     feet      both feet on the floor, apart, not crossed (only when his feet are in view) */
+     feet      both feet on the floor, apart, not crossed (only when his feet are in view)
+   Round 6 (his teacher's point: he pushes the cello away to look at his left hand):
+     away      the cello kept close, its back against his chest (the side camera)
+     look      eyes off the left hand: the head not turned and bent towards it while he plays (front)
+     home      the left hand at home in first position, not crept down the neck, while a fingered note sounds (front)
+     hand      the left hand's frame: round fingers, not flat on the neck (MediaPipe hands on a crop of the hand)
+   Which string or which note is never claimed: the sound knows those.
+   In a warm up hand drill (drill.js) the checks that wait for a note are judged from the pose alone, where the pose
+   shows the hand where the drill puts it; a played take (no drill) is judged exactly as before. */
 import { wrap } from './body.js';
-import { headForward } from './view.js';
+import { headForward, backLean } from './view.js';
+import { DRILLS, drillOf } from './drill.js';
 
-export const KEYS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet']);
+export const KEYS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet', 'away', 'look', 'home', 'hand']);
 
 /** The numbers each verdict rests on (docs/api/eyes.md says where they come from). */
 export const LIMITS = Object.freeze({
@@ -28,6 +37,10 @@ export const LIMITS = Object.freeze({
   elbow: { fix: 7, ok: 12 },                   // left upper arm out from his side while the hand is up (good 15 to 40; hanging 8)
   level: { fix: 15, ok: 10 },                  // the shoulder line's tilt, degrees (films -2 to 3, good stills -11 to -6, a bow arm hunched up -21)
   feet: { together: 0.6, ok: 1 },              // ankles apart in hip widths (films 2 to 2.8); crossed legs always a fix
+  away: { fix: 0.45, ok: 0.32 },               // side: chest to the cello's back in lengths of his back (family 0.22 and 0.23; pushed away, made, 0.69)
+  look: { yaw: 0.35, down: 0.15, okYaw: 0.25 }, // head turned to his left (playing films 0.04 to 0.19; looking at his hand in the close ups 0.16 to 0.26) and bent down
+  home: { fix: -0.45, ok: -0.25 },             // the left hand's height over his shoulders, shoulder widths (playing films -0.05 to 0.09)
+  hand: { round: 22, okRound: 30, flat: 38, okFlat: 30 }, // finger bends, degrees. The knuckles tell: flat hand (close up) over 35 in 83% of looks; good hands under 35 always, close up and at laptop distance (max 34). Round fingers at a laptop's distance read 26 to 42, so roundness alone tells little
 });
 
 const V = (state, value, why = '') => ({ state, value, why });
@@ -53,13 +66,18 @@ export function bowOff(bowAngle, lean, margin) {
 /**
  * Verdicts for one frame.
  * @param {object} f {frame: framing(), m: measures(), b: body, bow: findBow() (with .cross when it crossed the strings), lean: the cello's lean (smoothed) or null,
- *                    sounding: true | false | null (null: not known)}
+ *                    sounding: true | false | null (null: not known), fingered: true when the note sounding is not an
+ *                    open string, gap: vision.sideGap's gap (side camera), hand: hands.handFrame() of his left hand,
+ *                    drill: a warm up drill's key (drill.js DRILLS) or none, rest: drill.js HandRest's {at, still}}
  * @returns {Object<string, {state: 'ok'|'fix'|'unsure', value: number|null, why: string}>}
  */
 export function verdicts(f) {
   const out = {}; for (const k of KEYS) out[k] = UNSURE('view');
   if (!f || !f.frame || !f.frame.ok || !f.m || !f.b) return out;
   const { m, b } = f, vis = (...ps) => ps.every((p) => p && p.v >= 0.75), L = LIMITS;
+  // a warm up drill (drill.js): its own checks from the pose alone, while the hand is where the drill puts it
+  const D = f.drill ? DRILLS[drillOf(f.drill)] || null : null, wants = (k) => !!(D && D.checks.includes(k));
+  const atPlace = !!(D && f.rest && f.rest.at), resting = !!(atPlace && f.rest.still);
   // sitting tall
   if (vis(b.nose, b.lShoulder, b.rShoulder)) {
     const h = m.headUp;
@@ -67,8 +85,9 @@ export function verdicts(f) {
   }
   // the cello's lean, while he plays (a cello put down or being lifted into place is not wrong)
   const lean = typeof f.lean === 'number' ? f.lean : null;
-  // without the room's listening, he counts as playing only while the bow is seen crossing the cello's strings
-  const bowing = f.sounding === true || (f.sounding == null && !!(f.bow && f.bow.ok && f.bow.cross));
+  // without the room's listening, he counts as playing only while the bow is seen crossing the cello's strings; in a
+  // drill only while a note is heard and the drill bows it (a pluck, or a bow held still across the cello, is not)
+  const bowing = D ? D.bow && f.sounding === true : f.sounding === true || (f.sounding == null && !!(f.bow && f.bow.ok && f.bow.cross));
   if (!bowing) out.cello = UNSURE('quiet');
   else if (lean != null) {
     out.cello = lean < L.cello.right ? V('fix', lean, 'right') : lean > L.cello.over ? V('fix', lean, 'over')
@@ -95,16 +114,35 @@ export function verdicts(f) {
   // feet, only when they are in view
   if (m.feetGap == null) out.feet = UNSURE('feet');
   else out.feet = m.feetCrossed ? V('fix', m.feetGap, 'crossed') : m.feetGap < L.feet.together ? V('fix', m.feetGap, 'together') : m.feetGap >= L.feet.ok ? V('ok', m.feetGap) : UNSURE('between');
-  // the left elbow, while his left hand is up on the neck
-  if (vis(b.lShoulder, b.lElbow, b.lWrist)) {
+  // round 6. The cello kept close (the side camera; f.gap from vision.sideGap), while he plays (or hugs it, in a drill)
+  if (typeof f.gap === 'number' && (f.sounding !== false || wants('away'))) out.away = f.gap > L.away.fix ? V('fix', f.gap, 'away') : f.gap < L.away.ok ? V('ok', f.gap) : UNSURE('between');
+  else out.away = UNSURE(typeof f.gap === 'number' ? 'quiet' : 'side');
+  // eyes off the left hand, while he plays (or, in eyes on the star, while his hand is at its place on the neck): the
+  // head turned towards his left hand and bent down
+  const looking = f.sounding === true || (wants('look') && atPlace);
+  if (looking && vis(b.nose, b.lEar, b.rEar) && typeof m.yaw === 'number') {
+    out.look = m.yaw >= L.look.yaw && m.noseEar >= L.look.down ? V('fix', m.yaw, 'hand') : m.yaw < L.look.okYaw ? V('ok', m.yaw) : UNSURE('between');
+  } else out.look = UNSURE(looking ? 'head' : wants('look') ? 'rest' : 'quiet');
+  // the left hand at home and its frame: only while a fingered note sounds (the sound says so; an open string leaves
+  // the hand free), or, in a hand drill, while the hand rests at its place on the neck
+  const homeNow = f.fingered === true || (wants('home') && resting), handNow = f.fingered === true || (wants('hand') && resting);
+  if (homeNow && vis(b.lShoulder, b.lWrist)) out.home = m.lHandUp < L.home.fix ? V('fix', m.lHandUp, 'crept') : m.lHandUp > L.home.ok ? V('ok', m.lHandUp) : UNSURE('between');
+  else out.home = UNSURE(homeNow ? 'hand' : wants('home') ? 'rest' : 'open');
+  if (handNow && f.hand && typeof f.hand.round === 'number') {
+    const h = f.hand; out.hand = h.round < L.hand.round || h.flat > L.hand.flat ? V('fix', h.round, 'flat') : h.round >= L.hand.okRound && h.flat <= L.hand.okFlat ? V('ok', h.round) : UNSURE('between');
+  } else out.hand = UNSURE(handNow ? 'hand' : wants('hand') ? 'rest' : 'open');
+  // the left elbow, while his left hand is up on the neck (in a drill, only while it is at its place there: the hand
+  // frame starts on his right shoulder)
+  if (D && !atPlace) out.elbow = UNSURE('rest');
+  else if (vis(b.lShoulder, b.lElbow, b.lWrist)) {
     const up = m.lHandUp > -0.7 && m.lFore > 20;
     out.elbow = !up ? UNSURE('hand') : m.lUpper < L.elbow.fix ? V('fix', m.lUpper, 'low') : m.lUpper >= L.elbow.ok ? V('ok', m.lUpper) : UNSURE('between');
   }
   return out;
 }
 
-/** Sitting tall from the side: degrees his head has gone forward of his back's line (tall about 0 to -5, slumped 40). */
-export const SIDE_TALL = Object.freeze({ fix: 25, ok: 12 });
+/** Sitting tall from the side ("proud chest"): degrees his head has gone forward of his back's line, and his back's lean forward. */
+export const SIDE_TALL = Object.freeze({ fix: 25, ok: 12, lean: 20, okLean: 10 });   // the family's side stills: tall -5 and 0, slumped 40 and 12
 
 /**
  * Verdicts for one look, made only where the view can measure them (view.js): a check its view cannot measure is
@@ -117,14 +155,20 @@ export function viewVerdicts(f, vw) {
   const v = verdicts(f);
   for (const k of KEYS) if (!vw || !vw.can[k]) v[k] = { state: 'unsure', value: null, why: 'view:' + (vw ? vw.view : 'nobody') };
   if (vw && vw.view === 'side' && vw.can.tall) {
-    const fwd = headForward(f.b);
-    v.tall = fwd == null ? { state: 'unsure', value: null, why: 'hips' } : fwd > SIDE_TALL.fix ? { state: 'fix', value: fwd, why: 'slump' } : fwd < SIDE_TALL.ok ? { state: 'ok', value: fwd, why: '' } : { state: 'unsure', value: fwd, why: 'between' };
+    // "proud chest" from the side: the head not forward of his back, and the back not leaning over the cello
+    const fwd = headForward(f.b), lean = backLean(f.b);
+    v.tall = fwd == null ? { state: 'unsure', value: null, why: 'hips' }
+      : fwd > SIDE_TALL.fix || (lean != null && lean > SIDE_TALL.lean) ? { state: 'fix', value: fwd, why: 'slump' }
+      : fwd < SIDE_TALL.ok && (lean == null || lean < SIDE_TALL.okLean) ? { state: 'ok', value: fwd, why: '' } : { state: 'unsure', value: fwd, why: 'between' };
   }
   return v;
 }
 
+/** The reasons a check had nothing to judge at a look (not unclear: nothing was there to see). */
+export const NEUTRAL = Object.freeze(new Set(['quiet', 'open', 'rest']));
+
 /** How long a verdict must hold before it is told (seconds), per check. */
-export const HOLD = Object.freeze({ tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4, level: 5, feet: 5 });
+export const HOLD = Object.freeze({ tall: 5, cello: 4, straight: 2, bowarm: 3, elbow: 4, level: 5, feet: 5, away: 4, look: 3, home: 3, hand: 3 });
 
 /**
  * Tells things rarely: a check's state changes only when its verdicts have held, a remark to change something
@@ -156,6 +200,9 @@ export class Coach {
     for (const k of KEYS) {
       const h = this.hist[k], hold = this.o.hold[k] || 3, x = v[k] || { state: 'unsure' };
       const c = lap.checks[k]; if (x.state !== 'unsure') { c.judged += dt; c.n++; if (x.state === 'ok') c.ok += dt; else c.fix += dt; }
+      // a moment with nothing to judge (no note, an open string for the left hand, or in a drill the hand not yet at
+      // its place) neither helps nor breaks a run
+      if (x.state === 'unsure' && NEUTRAL.has(x.why) && h.length) continue;
       if (h.length && t - h[h.length - 1].t > 10) h.length = 0;   // a long gap (the page was hidden): start again
       h.push({ t, s: x.state, why: x.why, value: x.value });
       // the last `hold` seconds, and the one look before them; on a slow computer at least the last three looks
