@@ -50,8 +50,8 @@ export const LIMITS = Object.freeze({
   // smaller turn of the head counts when the eyes go far; `rough`: the nose and ears alone, without the face reader
   look: { turn: 15, gaze: 24, small: 10, far: 30, stayTurn: 8, stayGaze: 15, rough: 30, roughStay: 20, down: 20, downHead: 12, side: 22, up: 20, centre: 12 },
   cello: { ok: 0.32, away: 0.45, over: 0.14, stay: 0.05 },
-  hold: { seat: 1, cello: 1, level: 1.5, hand: 0.5, slip: 1.5, look: 0.25, lookElse: 0.4, bow: 1.5 },   // seconds before something counts
-  looks: { head: 2, other: 3 },                                                          // and separate looks of the camera
+  hold: { lookFast: 0.15, seat: 1, cello: 1, level: 1.5, hand: 0.5, slip: 1.5, look: 0.25, lookElse: 0.4, bow: 1.5 },   // seconds before something counts
+  looks: { head: 2, other: 3, headFast: 3, otherFast: 5 },                                                          // and separate looks of the camera
   gap: 0.35,                                                                             // a break shorter than this does not end it
   unseen: 1.5,                                                                           // nor does this long with nothing seen
   short: 6,                                                                              // a go shorter than this is not judged
@@ -197,6 +197,9 @@ function references(F, S, playing, fingered, ref) {
 /** The lanes on one grid: `t0` tape seconds, `hz` a second. */
 function lanesOf(front, side, notes, ref) {
   const base = front || side, hz = base.hz, t0 = base.t0, n = base.pts.length, tOf = (i) => t0 + i / hz;
+  // a fast camera reading (a grid of twenty a second or more, made only when the looks came that fast): a shorter
+  // look at the hand can be told, and every moment needs more separate looks
+  const fast = hz >= 20;
   const F = front ? { body: [], gaze: [] } : null, S = side ? { body: [], gap: [] } : null;
   const sideIdx = (i) => Math.round((tOf(i) - side.t0) * side.hz), fF = front ? freshOf(front) : null, fS0 = side ? freshOf(side) : null, fresh = [], fS = side ? [] : null;
   for (let i = 0; i < n; i++) {
@@ -206,7 +209,8 @@ function lanesOf(front, side, notes, ref) {
     fresh.push(fr);
   }
   // sitting changes slowly: the ear's height and the head's lean are steadied over half a second (the middle of five)
-  const mid5 = (list, key) => { const v = list.map((b) => (b && fin(b[key]) ? b[key] : null)); list.forEach((b, i) => { if (!b || v[i] == null) return; const w = []; for (let q = Math.max(0, i - 2); q <= Math.min(n - 1, i + 2); q++) if (v[q] != null) w.push(v[q]); b[key] = med(w); }); };
+  const W5 = Math.max(2, Math.round(0.2 * hz));   // (a fifth of a second each side, whatever the grid)
+  const mid5 = (list, key) => { const v = list.map((b) => (b && fin(b[key]) ? b[key] : null)); list.forEach((b, i) => { if (!b || v[i] == null) return; const w = []; for (let q = Math.max(0, i - W5); q <= Math.min(n - 1, i + W5); q++) if (v[q] != null) w.push(v[q]); b[key] = med(w); }); };
   if (F) mid5(F.body, 'ear'); if (S) { mid5(S.body, 'fwd'); mid5(S.body, 'back'); }
   const play = new Array(n).fill(false), fing = new Array(n).fill(false), first = notes.length ? notes[0].a - 0.2 : tOf(0), last = notes.length ? Math.max(...notes.map((x) => x.b)) + 0.1 : tOf(n - 1);
   for (let i = 0; i < n; i++) { const t = tOf(i); play[i] = t >= first && t <= last; }
@@ -273,19 +277,19 @@ function lanesOf(front, side, notes, ref) {
     lane.hand += lv.gone[i] == null ? 'u' : on.gone[i] ? (downAt[i] >= L.hand.down ? 'd' : 'a') : on.slip[i] ? 'c' : 'o';
     lane.head += lv.h[i] == null ? 'u' : on.h[i] ? 'h' : on.w[i] ? 'w' : on.b[i] ? 'b' : 'm';
   }
-  for (const k of Object.keys(lane)) if (k !== 'all') lane[k] = steady(lane[k], k === 'head' ? 2 : 3);
+  for (const k of Object.keys(lane)) if (k !== 'all') lane[k] = steady(lane[k], Math.round((k === 'head' ? 2 : 3) * hz / 10));
   // what lasts, only: a flick of the hand or a nod is not leaving the position. (His hand going down and his hand going
   // elsewhere are one leaving; a slip along the neck is told only where a finger should have been down for some of it,
   // 0.4 s or more: through open strings alone the hand may rest lower on the neck, so long as it stays on it.)
   const fr = { head: fF || fresh, hand: fF || fresh, level: fF || fresh, bow: fF || fresh, cello: fS || fresh, seat: fresh };
-  const opt = (k, c) => ({ fresh: fr[k] || fresh, looks: k === 'head' ? L.looks.head : L.looks.other, unseen: k === 'head' ? 0 : L.unseen, peak: k === 'head' && (c || 'h') === 'h' ? sev.head : null, strong: k === 'head' ? lv[c || 'h'] : k === 'seat' ? lv.seat : k === 'cello' ? lv.cello : k === 'hand' ? (c === 'c' ? lv.slip : lv.gone) : null });
+  const opt = (k, c) => ({ fresh: fr[k] || fresh, looks: k === 'head' ? (fast ? L.looks.headFast : L.looks.head) : (fast ? L.looks.otherFast : L.looks.other), unseen: k === 'head' ? 0 : L.unseen, peak: k === 'head' && (c || 'h') === 'h' ? sev.head : null, strong: k === 'head' ? lv[c || 'h'] : k === 'seat' ? lv.seat : k === 'cello' ? lv.cello : k === 'hand' ? (c === 'c' ? lv.slip : lv.gone) : null });
   const holdOnly = (k, groups, hold, keepIf) => { const keep = new Array(n).fill(false); groups.forEach((want) => runs(lane[k], want, hz, k === 'hand' && want === 'c' ? L.hold.slip : hold, L.gap, opt(k, want[0])).forEach((r) => { if (keepIf && !keepIf(want, r)) return; for (let i = r.i; i < r.j; i++) if (want.includes(lane[k][i])) keep[i] = true; })); const calm = k === 'head' ? 'm' : 'o', all = groups.join(''); lane[k] = lane[k].split('').map((c, i) => (all.includes(c) && !keep[i] ? calm : c)).join(''); };
   const fingSecs = (r) => { let c = 0; for (let i = r.i; i < r.j; i++) if (fing[i]) c++; return c / hz; };
-  holdOnly('seat', ['f'], L.hold.seat); holdOnly('cello', ['f'], L.hold.cello); holdOnly('level', ['f'], L.hold.level); holdOnly('hand', ['da', 'c'], L.hold.hand, (want, r) => want !== 'c' || fingSecs(r) >= 0.4); holdOnly('bow', ['f'], L.hold.bow); holdOnly('head', ['h'], L.hold.look); holdOnly('head', ['b', 'w'], L.hold.lookElse);
+  holdOnly('seat', ['f'], L.hold.seat); holdOnly('cello', ['f'], L.hold.cello); holdOnly('level', ['f'], L.hold.level); holdOnly('hand', ['da', 'c'], L.hold.hand, (want, r) => want !== 'c' || fingSecs(r) >= 0.4); holdOnly('bow', ['f'], L.hold.bow); holdOnly('head', ['h'], fast ? L.hold.lookFast : L.hold.look); holdOnly('head', ['b', 'w'], L.hold.lookElse);
   // (a head tipped down while he is slumped is the slump, not a look at the bow)
   lane.head = lane.head.split('').map((c, i) => (c === 'b' && lane.seat[i] === 'f' ? 'm' : c)).join('');
   for (let i = 0; i < n; i++) { const bad = lane.seat[i] === 'f' || lane.cello[i] === 'f' || 'cda'.includes(lane.hand[i]) || lane.level[i] === 'f'; lane.all += bad ? 'f' : lane.seat[i] === 'u' || lane.hand[i] === 'u' ? 'u' : 'o'; }
-  return { lane, R, hz, t0, n, tOf, play, first, last, F, S, fresh, frMain: fF || fS || fresh, sev, two, faceAt, opt };
+  return { lane, R, hz, fast, t0, n, tOf, play, first, last, F, S, fresh, frMain: fF || fS || fresh, sev, two, faceAt, opt };
 }
 
 /** The notes as this file reads them: `{i, midi, name, finger, string, bar, beats, a, b, ok}` in tape seconds, in order. */
@@ -332,7 +336,7 @@ function assess0({ front = null, side = null, notes = [], ref = null } = {}) {
 
   // ---- where he looked ----
   const looks = [];
-  for (const [c, to] of [['h', 'hand'], ['b', 'bow'], ['w', 'away']]) runs(lane.head, c, hz, c === 'h' ? L.hold.look : L.hold.lookElse, L.gap, X.opt('head', c)).filter(inPlay).map(clipRun).filter((r) => r.b > r.a).forEach((r) => {
+  for (const [c, to] of [['h', 'hand'], ['b', 'bow'], ['w', 'away']]) runs(lane.head, c, hz, c === 'h' ? (X.fast ? L.hold.lookFast : L.hold.look) : L.hold.lookElse, L.gap, X.opt('head', c)).filter(inPlay).map(clipRun).filter((r) => r.b > r.a).forEach((r) => {
     const x = to === 'hand' ? lookNote(N, r.a, r.b) : noteAt(N, r.a + 0.15);
     // how sure: the face reader saw it (not only the nose and ears), how far past the limit, in how many looks
     let fc = 0, k = 0; for (let q = r.i; q < r.j; q++) if (lane.head[q] === c) { k++; if (X.faceAt[q]) fc++; }

@@ -35,6 +35,10 @@ export { frameAt } from './clip.js';
 
 const WORK_H = 480, WORK_W = Math.round(WORK_H * CROP_ASPECT);   // the crop round him, as the cello and bow finders see it
 const MIN_GAP_MS = 110;      // at most about nine looks a second
+// round 8: while a take is filmed from the front, as many looks as the computer can give without holding the page for
+// more than about three fifths of the time, up to every picture the camera takes: a short glance at his left hand then falls
+// in several looks, not one
+const FAST_GAP_MS = 30, FAST_SHARE = 1.6, FINE_HZ = 20, FINE_RATE = 14;
 const STYLE_ID = 'cs-eyes-style';
 const MESSAGES = Object.freeze({
   unsupported: 'The camera works in Chrome when the practice room is opened from its web address.',
@@ -79,7 +83,7 @@ async function openCamera(extra) {
  * the crop, and every check's verdict for this look. Each look goes to onLook(look).
  */
 const OPEN_STRINGS = [36, 43, 50, 57];   // C2, G2, D3, A3
-function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false, face = false, faceWhen = null }) {
+function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false, face = false, faceWhen = null, fastWhen = null }) {
   const S = { stopped: false, pose: null, busy: false, last: 0, handle: 0, raf: 0, frames: 0, ms: 0, lastMs: 0, leans: [], frame: null, sounding: null, fingered: null, rvfc: false, hands: null, handsLoading: false, handLooks: 0, drill: null, rest: new HandRest(), carry: new HandCarry(), face: null, faceLoading: false };
   const hcan = hands ? (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(HAND_CROP, HAND_CROP) : Object.assign(el('canvas'), { width: HAND_CROP, height: HAND_CROP })) : null;
   const hctx = hcan ? hcan.getContext('2d') : null;
@@ -110,7 +114,8 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
     const t = performance.now();
     // a look takes the page for a while (the model runs here): on a slow computer look less often, so the video's
     // frames still get their turn
-    if (S.busy || t - S.last < Math.max(MIN_GAP_MS, Math.min(1500, 2 * S.lastMs)) || video.readyState < 2 || !video.videoWidth || document.hidden) return;
+    const quick = !!fastWhen && S.lastMs > 0 && S.lastMs <= 45 && safe(fastWhen) === true;   // (a slow computer keeps the old, gentler pace)
+    if (S.busy || t - S.last < (quick ? Math.max(FAST_GAP_MS, Math.min(1500, FAST_SHARE * S.lastMs)) : Math.max(MIN_GAP_MS, Math.min(1500, 2 * S.lastMs))) || video.readyState < 2 || !video.videoWidth || document.hidden) return;
     S.last = t; S.busy = true;
     look(S.frame).catch((err) => safe(() => console.warn('eyes', err))).finally(() => { S.busy = false; });
   }
@@ -133,7 +138,7 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
     let cello = null, bow = null, m = null;
     if (b && !dark && (vw.can.cello || vw.can.straight)) {
       grey(img, g); cello = findCello(img, b, g);
-      if (cello.ok) S.leans.push([fr.perf / 1000, cello.angle]);
+      if (cello.ok && (!S.leans.length || fr.perf / 1000 - S.leans[S.leans.length - 1][0] >= 0.09)) S.leans.push([fr.perf / 1000, cello.angle]);   // (its lean is steadied over the same span however fast the looks come)
       bow = findBow(img, b, cello, g);
     }
     while (S.leans.length && (S.leans[0][0] < fr.perf / 1000 - 6 || S.leans.length > 7)) S.leans.shift();
@@ -210,6 +215,22 @@ export async function film(opts = {}) {
   const cam = await openCamera(Object.assign({}, opts.deviceId ? { deviceId: { exact: opts.deviceId }, facingMode: undefined } : {}, opts.video || {}));
   if (!cam.stream) return fail(cam.code);
   const stream = cam.stream, video = el('video');
+  // round 8: the front camera at its sharpest, if it keeps its speed: his face and left hand are small in the picture, and
+  // the face and hand readers are given their part of it at the camera's own sharpness. A camera that slows down for
+  // the sharper picture goes back to the usual one
+  if (role === 'front' && !opts.video) {
+    const tr0 = stream.getVideoTracks()[0];
+    if (tr0 && typeof tr0.applyConstraints === 'function') {
+      try {
+        const caps = typeof tr0.getCapabilities === 'function' ? tr0.getCapabilities() : null;
+        if (!caps || !caps.width || caps.width.max >= 1920) {
+          await tr0.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } });
+          const st = tr0.getSettings ? tr0.getSettings() : {};
+          if (Number.isFinite(st.frameRate) && st.frameRate < 24) await tr0.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
+        }
+      } catch { safe(() => tr0.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } })); }
+    }
+  }
   video.muted = true; video.playsInline = true; video.autoplay = true; video.setAttribute('aria-hidden', 'true');
   // in the page but not seen (a camera picture must be in the page for its frames to come)
   // (all but invisible, yet drawn, so Chrome hands over each camera frame with the time it was taken)
@@ -224,7 +245,7 @@ export async function film(opts = {}) {
   const setPhase = (p) => { if (p === phase) return; phase = p; safe(opts.onState, { phase, view: lastView, role }); };
   safe(opts.onState, { phase, view: lastView, role });
   const W = watcher(video, {
-    complexity: opts.complexity, key: role + ':' + (opts.deviceId || ''), hands: role === 'front' && opts.hands !== false, face: role === 'front' && opts.face !== false, faceWhen: () => takes.size > 0,
+    complexity: opts.complexity, key: role + ':' + (opts.deviceId || ''), hands: role === 'front' && opts.hands !== false, face: role === 'front' && opts.face !== false, faceWhen: () => takes.size > 0, fastWhen: role === 'front' ? () => takes.size > 0 : null,
     onModel: (ok) => setPhase(ok ? 'watching' : 'no-model'),
     onLook: (look) => { lastView = look.view; if (clipper) clipper.box(look.box, look.cam.w, look.cam.h); for (const t of takes) t._look(look); },
   });
@@ -265,6 +286,10 @@ export async function film(opts = {}) {
         // the whole take, from its start to its end, with '?' where there was no look
         const pose = tl.toJSON({ takeId, from: startedAt - shift, to: endAt - shift, clockSd: looks && sure / looks > 0.8 ? 0.03 : 0.06 });
         pose.clock = Number.isFinite(t0) ? 'tape' : 'audio';
+        // round 8: when the looks came fast, the same looks on a finer grid, for the posture assessment alone. It rides on
+        // the pose without being part of it (not kept, not sent): everything else reads the ten a second grid as before
+        const secs = Math.max(0.5, endAt - startedAt);
+        if (role === 'front' && looks / secs >= FINE_RATE) safe(() => { const was = tl.hz; tl.hz = FINE_HZ; let fine = null; try { fine = tl.toJSON({ takeId, from: startedAt - shift, to: endAt - shift, clockSd: looks && sure / looks > 0.8 ? 0.03 : 0.06 }); } finally { tl.hz = was; } if (fine) { fine.clock = pose.clock; Object.defineProperty(pose, 'fine', { value: fine, enumerable: false, writable: true, configurable: true }); } });
         if (clip) { clip.t0 = Math.round((clip.t0 - shift) * 1000) / 1000; clip.clock = pose.clock; clip.keys = clip.chunks.filter((c) => c.key).length; clip.made = inWorker ? 'worker' : 'page'; }
         return { pose, video: clip, facts: coach.facts() };
       },

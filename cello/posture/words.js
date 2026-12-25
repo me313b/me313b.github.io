@@ -55,7 +55,7 @@ export function limits(r) {
   if (r.ref !== 'set') out.push('His own good position has not been set, so he is judged against his best moments in this go.');
   if (r.head && r.played > 0 && r.head.judged < 0.6 * r.played) out.push('Where he looked could be judged for ' + secsText(r.head.judged) + ' of ' + secsText(r.played) + '.');
   if (r.parts && r.parts.hand && r.played > 0 && r.parts.hand.judged < 0.8 * r.played) out.push('His left hand was hidden for part of this go (' + secsText(Math.max(0, r.played - r.parts.hand.judged)) + '). While it is hidden it is not judged.');
-  if (r.head && r.head.judged >= 2) out.push('A glance shorter than about a third of a second is usually missed' + (fin(r.rate) && r.rate > 0 && r.rate < 6 ? ', and the camera was slow in this go (' + Math.round(r.rate) + ' looks a second), so a glance under half a second may be missed too.' : '.'));
+  if (r.head && r.head.judged >= 2) out.push(fin(r.rate) && r.rate >= 14 ? 'The camera read him about ' + Math.round(r.rate) + ' times a second in this go, so a glance as short as a fifth of a second can be told, though about half of the very short ones are still missed.' : 'A glance shorter than about a third of a second is usually missed' + (fin(r.rate) && r.rate > 0 && r.rate < 6 ? ', and the camera was slow in this go (' + Math.round(r.rate) + ' looks a second), so a glance under half a second may be missed too.' : '.'));
   if (r.cut) out.push('This go was long, so its last notes are not all listed.');
   return out;
 }

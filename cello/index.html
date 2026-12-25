@@ -31276,7 +31276,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
   }
 
   // room/js/state.js
-  var ROOM_VERSION = "4.1.0";
+  var ROOM_VERSION = "4.2.0";
   var STORE_KEY = "cs4.room.v1";
   var STRINGS5 = ["C", "G", "D", "A"];
   var TYPES = ["tune", "learn", "play", "spot", "bow", "perform", "hand"];
@@ -36373,7 +36373,8 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         if (takeFilms.id !== rec.id || !takeFilms.front && !takeFilms.side) return;
         const P4 = await loadPosture();
         if (!P4) return;
-        const fp = takeFilms.front && takeFilms.front.pose || null, sp = takeFilms.side && takeFilms.side.pose || null;
+        const fp0 = takeFilms.front && takeFilms.front.pose || null, sp = takeFilms.side && takeFilms.side.pose || null;
+        const fp = fp0 && fp0.fine ? Object.assign({}, fp0.fine, { firstBeat: fp0.firstBeat, takeId: fp0.takeId }) : fp0;
         const fb = fp && Number.isFinite(fp.firstBeat) ? fp.firstBeat : sp && Number.isFinite(sp.firstBeat) ? sp.firstBeat : null;
         const kept = postureRef();
         const r = P4.assess({ front: fp, side: sp, notes: fb == null ? [] : postureNotes(rec, ctx2 && ctx2.exp, fb, deps2.music), ref: kept ? kept.ref : null });
