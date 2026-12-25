@@ -1091,6 +1091,15 @@ html[data-shell='room'] ::-webkit-scrollbar { display: none; }
 .cams__video[data-fits='true'] + .cams__seen { color: var(--ok-ink, var(--ink)); }
 .cams__quiet { max-width: 70ch; }
 @media (max-width: 900px) { .cams__grid { grid-template-columns: 1fr; } }
+/* round 7: the posture report */
+.room-cams-line { margin: 0; text-align: center; }
+.room-link { border: 0; background: none; padding: 4px 2px; font: inherit; font-weight: 700; color: var(--teal); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.room-posture { position: fixed; right: 14px; bottom: 96px; z-index: 34; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 14px; border: 0; border-radius: 999px; background: var(--mist); color: var(--ink-soft); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; opacity: .85; }
+.room-posture:hover, .room-posture:focus-visible { opacity: 1; color: var(--ink); }
+.pr-over { align-items: start; overflow-y: auto; padding: 3vh 3vw; }
+.pr-over__page { width: min(1080px, 100%); display: grid; gap: 14px; padding: 22px 26px 30px; }
+.pr-over__top { display: flex; align-items: center; gap: 12px; } .pr-over__top h2 { margin: 0; }
+.pr-over__body { display: grid; gap: 28px; }
 
 /* round 6: a warm up hand drill on the music page: Nova's two lines, the family's picture, the notes to pluck, a calm
    bar for the time (nothing of the camera shows) */
@@ -31267,7 +31276,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
   }
 
   // room/js/state.js
-  var ROOM_VERSION = "4.0.0";
+  var ROOM_VERSION = "4.1.0";
   var STORE_KEY = "cs4.room.v1";
   var STRINGS5 = ["C", "G", "D", "A"];
   var TYPES = ["tune", "learn", "play", "spot", "bow", "perform", "hand"];
@@ -32226,12 +32235,118 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
     return loading2;
   }
 
+  // room/js/posture.js (round 7): the posture assessment and its report, loaded when first needed
+  var loadingPosture = null;
+  function loadPosture() {
+    if (!loadingPosture) loadingPosture = Promise.all([import(
+      /* @vite-ignore */
+      "./posture/index.js"
+    ), import(
+      /* @vite-ignore */
+      "./posture/view.js"
+    )]).then(([c, v]) => Object.assign({}, c, { view: v })).catch(() => {
+      loadingPosture = null;
+      return null;
+    });
+    return loadingPosture;
+  }
+  var POSTURE_REF = "cs4.room.posture.ref";
+  function postureRef() {
+    try {
+      const o = JSON.parse(globalThis.localStorage.getItem(POSTURE_REF) || "null");
+      return o && typeof o === "object" && o.ref && typeof o.ref === "object" ? o : null;
+    } catch {
+      return null;
+    }
+  }
+  var postureKept = /* @__PURE__ */ new Map();
+  var PW = {
+    open: "Posture report", title: "Posture report", close: "Close", thisGo: "This go", practice: "This practice", none: "No go has been watched by the camera yet.",
+    forGrown: "For grown ups. Numbers and words only, measured by the cameras on this laptop.",
+    cams: "Cameras", camFront: "The front camera watches.", camBoth: "The front and side cameras watch.", camNoSide: "No side camera is chosen, so the cello being pushed away cannot be measured.", camOff: "Filming is switched off, so posture is not watched.", camSet: "Set up the cameras",
+    refTitle: "His good position", refIntro: "Show the cameras his best playing position once. After that, every go is measured against it: how he sits, where his left hand belongs, and where his eyes are when he reads the music.",
+    refNone: "Not set yet. Until it is, he is judged against his best moments in each go.", refKept: "Set on {day}.", refStart: "Set his good position", refAgain: "Set it again", refForget: "Forget it",
+    ref1: "Step 1 of 2. Sit him tall with the cello, left hand in its place on the neck, eyes on the music. Hold still: {n}", ref2: "Step 2 of 2. Now he looks at his left hand, and nothing else moves: {n}", refWork: "Working it out.",
+    refOk: "Kept. Every go from now on is measured against this.", refOkNoLook: "Kept. His look at his hand was too close to looking ahead to tell apart, so a usual turn of the head is used.",
+    refWhy: { unseen: "The camera did not see enough of him. Check the picture with Look, then try again.", moving: "He moved too much. Try again, as still as a statue.", hand: "His left hand was not seen on the neck. Try again with the hand in its place.", handlow: "His left hand was too low to be on the neck. Try again with the hand in its place.", camera: "The camera did not start." }
+  };
+  var OPEN_MIDI = [57, 50, 43, 36], OPEN_NAME = { 57: "A", 50: "D", 43: "G", 36: "C" };
+  function postureNotes(rec, exp, fb, music3) {
+    const rows = Array.isArray(rec && rec.notes) ? rec.notes : [], out2 = [];
+    rows.forEach((r) => {
+      if (!Array.isArray(r) || !(r[1] >= 1 && r[1] <= 3) || !(r[13] > -99 && r[14] > r[13])) return;
+      const idx = r[0], midi = r[2], e = Array.isArray(exp) ? exp[idx] : null;
+      let finger = r[3] >= 0 && r[3] <= 4 ? r[3] : e && Number.isFinite(e.finger) ? e.finger : OPEN_MIDI.includes(midi) ? 0 : null;
+      if (finger == null) return;
+      const o = finger === 0 ? OPEN_MIDI.find((x) => x === midi) : OPEN_MIDI.find((x) => midi > x && midi - x <= 7);
+      let name = "";
+      try {
+        name = music3.noteName(midi, { words: true }) || "";
+      } catch {
+        name = "";
+      }
+      out2.push({ i: idx, midi, name, finger, string: e && typeof e.string === "string" ? e.string : OPEN_NAME[o] || "", bar: e && Number.isFinite(e.bar) ? e.bar + 1 : null, a: fb + r[13], b: fb + r[14], ok: r[1] === 1 });
+    });
+    return out2;
+  }
+  function postureGoes(app2, session, P4) {
+    const out2 = [];
+    tasksOf(session.pack).forEach((t) => {
+      const piece2 = app2.pieceFor(t), title = piece2 && piece2.title ? kidTitle(piece2.title) : t.title || W3.kinds[t.type] || "";
+      entry2(session, t.id).takes.forEach((rec) => {
+        const r = postureKept.get(rec.id) || (rec.x && rec.x.posture ? P4.unpack(rec.x.posture) : null);
+        if (r) out2.push({ rec, report: r, title, label: (Array.isArray(rec.bars) ? (rec.bars[0] === rec.bars[1] ? "Bar " + rec.bars[0] : "Bars " + rec.bars[0] + " to " + rec.bars[1]) : "All of it") + ", " + new Date(rec.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) });
+      });
+    });
+    return out2;
+  }
+  function cameraLine(app2) {
+    const on2 = filmsOn(app2.session && app2.session.pack) && camerasPossible();
+    return on2 ? hasSide() ? PW.camBoth : PW.camFront + " " + PW.camNoSide : PW.camOff;
+  }
+  async function openPosture(app2, { rec = null } = {}) {
+    const P4 = await loadPosture(), session = app2.session;
+    if (!P4 || !session || document.querySelector(".pr-over")) return;
+    const goes = postureGoes(app2, session, P4), name = app2.childName || "He";
+    const mine = rec ? goes.find((g) => g.rec === rec || g.rec.id === rec.id) : null;
+    const body = h("div", { class: "pr-over__body" });
+    const close = () => {
+      over.remove();
+      document.removeEventListener("keydown", key, true);
+    };
+    const key = (e) => {
+      if (e.code === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      } else if (!/^(Tab|Shift|Enter)/.test(e.code)) e.stopPropagation();
+    };
+    const over = h("div", { class: "pr-over dialog-back", dataset: { goes: String(goes.length) } }, h(
+      "div",
+      { class: "pr-over__page paper", attrs: { role: "dialog", "aria-label": PW.title } },
+      h("header", { class: "pr-over__top" }, h("h2", { class: "grow" }, PW.title), Button({ label: PW.close, kind: "quiet", size: "m", icon: "close", id: "posture-close", onClick: close })),
+      h("p", { class: "small soft" }, PW.forGrown + " " + cameraLine(app2)),
+      body
+    ));
+    if (!goes.length) body.append(h("p", null, PW.none));
+    try {
+      if (mine) body.append(P4.view.goView(mine.report, { name, title: PW.thisGo + ": " + mine.title + ", " + mine.label }));
+      if (goes.length) body.append(P4.view.practiceView(goes, { name, title: PW.practice }));
+    } catch (err) {
+      app2.deps.log.warn("room", "posture report", err);
+      body.append(h("p", null, PW.none));
+    }
+    document.body.append(over);
+    document.addEventListener("keydown", key, true);
+    return over;
+  }
+
   // room/js/screens/today.js
   var warmed = false;
   function warmEyes(app2) {
     if (warmed || !filmsOn(app2.session && app2.session.pack) || !camerasPossible()) return;
     warmed = true;
-    loadEyes().then((e) => e && typeof e.warm === "function" ? e.warm({ hands: true }) : null).then((r) => {
+    loadEyes().then((e) => e && typeof e.warm === "function" ? e.warm({ hands: true, face: true }) : null).then((r) => {
       if (r) app2.warmth = r;
     }, () => {
       warmed = false;
@@ -32270,12 +32385,15 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
     });
     const main = next >= 0 ? MainButton({ label: started ? W3.today.next : W3.today.start, icon: "play", onClick: () => app2.show("runner", { index: next }) }) : MainButton({ label: W3.done.take, icon: "next", onClick: () => app2.show("done") });
     const finish2 = next >= 0 && started ? QuietButton({ label: W3.today.finish, icon: "check", id: "finish", onClick: () => app2.show("done") }) : null;
+    const watched = tasks.some((t) => entry2(session, t.id).takes.some((k) => k && k.x && k.x.posture));
+    const camLine = h("p", { class: "room-cams-line small soft", id: "camline" }, PW.cams + ": " + cameraLine(app2) + " ", camerasPossible() ? h("button", { type: "button", class: "room-link", id: "camset", on: { click: () => app2.show("cameras", { back: { screen: "today" } }) } }, PW.camSet) : null, watched ? " " : null, watched ? h("button", { type: "button", class: "room-link", id: "posture-open", on: { click: () => openPosture(app2) } }, PW.open) : null);
     const el = h(
       "section",
       { class: "room-page room-today" },
       h("header", { class: "room-top" }, h("span", { class: "grow" }), albumBtn, ear, IconButton({ icon: "door", label: W3.today.leave, onClick: () => app2.show("door") })),
       h("div", { class: "room-nova" }, nova),
       h("ol", { class: "tasklist" }, cards),
+      camLine,
       h("footer", { class: "room-dock" }, finish2, main)
     );
     mount(host, el);
@@ -35813,6 +35931,8 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
       refreshDock();
     }
     function clearVerdict() {
+      if (chip) chip.remove();
+      chip = null;
       pendingFilm = null;
       pendingSide = null;
       cancelAuto();
@@ -36007,7 +36127,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         const pf = pendingFilm, ps = filmSide ? pendingSide : null, tapeT0 = out2.tape && Number.isFinite(out2.tape.t0) ? out2.tape.t0 : null;
         pendingFilm = null;
         pendingSide = null;
-        track2(keepFilm(pf, out2, rec, soundP, tapeT0).then(() => ps ? keepSide(ps, out2, rec, soundP, tapeT0) : null).then(() => postureOfTake(rec)));
+        track2(keepFilm(pf, out2, rec, soundP, tapeT0).then(() => ps ? keepSide(ps, out2, rec, soundP, tapeT0) : null).then(() => assessTake(rec)).then(() => postureOfTake(rec)));
       }
       return rec;
     }
@@ -36248,6 +36368,40 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         stage.dataset.filmSidePose = f.pose ? String(f.pose.n) : "0";
       }
     }
+    async function assessTake(rec) {
+      try {
+        if (takeFilms.id !== rec.id || !takeFilms.front && !takeFilms.side) return;
+        const P4 = await loadPosture();
+        if (!P4) return;
+        const fp = takeFilms.front && takeFilms.front.pose || null, sp = takeFilms.side && takeFilms.side.pose || null;
+        const fb = fp && Number.isFinite(fp.firstBeat) ? fp.firstBeat : sp && Number.isFinite(sp.firstBeat) ? sp.firstBeat : null;
+        const kept = postureRef();
+        const r = P4.assess({ front: fp, side: sp, notes: fb == null ? [] : postureNotes(rec, ctx2 && ctx2.exp, fb, deps2.music), ref: kept ? kept.ref : null });
+        if (!r) return;
+        postureKept.set(rec.id, r);
+        if (postureKept.size > 80) postureKept.delete(postureKept.keys().next().value);
+        rec.x = Object.assign({}, rec.x, { posture: P4.pack(r) });
+        app2.save();
+        if (dead) return;
+        stage.dataset.postureSeen = r.seen ? "1" : "0";
+        if (r.seen) {
+          stage.dataset.posturePct = String(r.pos.pct);
+          stage.dataset.postureLooks = String(r.head.looks);
+          stage.dataset.postureOff = String(r.hand.off);
+        }
+        if (shownRec === rec && stage.dataset.state === "verdict") postureChip(rec);
+      } catch (err) {
+        log3.warn("room", "posture report", err);
+      }
+    }
+    let chip = null;
+    function postureChip(rec) {
+      if (chip) chip.remove();
+      chip = null;
+      if (!rec || !(rec.x && rec.x.posture)) return;
+      chip = h("button", { type: "button", class: "room-posture", id: "posture-go", title: PW.open, on: { click: () => openPosture(app2, { rec }) } }, Icon("chart"), h("span", null, PW.open));
+      stage.append(chip);
+    }
     async function postureOfTake(rec) {
       if (dead || takeFilms.id !== rec.id || !takeFilms.front && !takeFilms.side) return;
       showPhoto(rec);
@@ -36365,6 +36519,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
       stage.dataset.level = verdict2.level;
       stage.dataset.stars = String(verdict2.stars);
       shownRec = rec;
+      postureChip(rec);
       let shown = verdict2;
       if (typeof rules2.noteMarks === "function" && rec && rec.facts && rec.facts.kind === "take") {
         try {
@@ -36876,6 +37031,12 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
       )
     );
     mount(host, el);
+    if (played && tasksOf(session.pack).some((t) => entry2(session, t.id).takes.some((k) => k && k.x && k.x.posture))) {
+      const b = Button({ label: PW.open, kind: "quiet", size: "m", icon: "chart", id: "posture-open", onClick: () => openPosture(app2) });
+      const q = el.querySelector(".done__quiet");
+      if (q) q.append(b);
+      else el.append(b);
+    }
     if (played && which === "current") {
       try {
         app2.deps.sound.sfx("stamp");
@@ -37206,6 +37367,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         h("p", { class: "cams__quiet small soft" }, W3.cameras.quiet),
         kept
       ),
+      can ? goodPosition() : null,
       can ? practice() : null,
       h("footer", { class: "room-dock" }, MainButton({ label: W3.cameras.done, icon: "check", size: "l", id: "camsdone", onClick: () => leave() }))
     );
@@ -37408,6 +37570,97 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
       const { screen = "door", ...rest } = back || { screen: app2.store.current ? "today" : "door" };
       app2.show(screen, rest);
     }
+    let setting = null;
+    function goodPosition() {
+      const state = h("p", { class: "clips__msg", id: "refstate", attrs: { "aria-live": "polite" } }, "");
+      const go = Button({ label: PW.refStart, kind: "primary", size: "m", icon: "photo", id: "refset", onClick: () => run() });
+      const forget = Button({ label: PW.refForget, kind: "plain", size: "m", icon: "close", id: "refforget", onClick: () => {
+        try {
+          globalThis.localStorage.removeItem(POSTURE_REF);
+        } catch {
+        }
+        paint();
+      } });
+      const part2 = h("section", { class: "paper cams__clips cams__ref", dataset: { state: "idle" } }, h("h2", null, PW.refTitle), h("p", { class: "small" }, PW.refIntro), state, h("div", { class: "row row--wrap" }, go, forget));
+      const paint = (text) => {
+        const k = postureRef();
+        part2.dataset.set = k ? "1" : "0";
+        state.textContent = text || (k ? fill2(PW.refKept, { day: new Date(k.at).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) }) : PW.refNone);
+        go.querySelector("span:last-child").textContent = k ? PW.refAgain : PW.refStart;
+        forget.hidden = !k;
+      };
+      const count2 = (text, secs, g) => new Promise((done) => {
+        const t0 = Date.now(), tick2 = () => {
+          const left = Math.max(0, Math.ceil(secs - (Date.now() - t0) / 1e3));
+          state.textContent = fill2(text, { n: left });
+          if (left <= 0 || dead || setting !== g) {
+            clearInterval(iv);
+            done();
+          }
+        }, iv = setInterval(tick2, 200);
+        tick2();
+      });
+      async function film2(two2, text, secs, g) {
+        app2.film.start();
+        if (two2 && two2.on) two2.start();
+        await count2(text, secs, g);
+        const [f, s] = await Promise.all([app2.film.stop({ t0: null, takeId: "ref" }), two2 && two2.filming ? two2.stop({ t0: null, takeId: "ref" }) : null]);
+        return { front: f && f.pose || null, side: s && s.pose || null };
+      }
+      async function run() {
+        if (setting || clip2 || dead) return;
+        shut();
+        const g = setting = {};
+        go.disabled = true;
+        part2.dataset.state = "filming";
+        state.textContent = W3.cameras.starting;
+        let res = null;
+        try {
+          try {
+            await app2.mic.open({ a4: app2.settings.a4 });
+          } catch {
+          }
+          const two2 = hasSide() && app2.filmSide ? app2.filmSide : null, ok = await app2.film.open();
+          if (two2) await two2.open();
+          const P4 = await loadPosture();
+          if (ok && P4 && !dead) {
+            // (the readers start on the first looks: give them a moment before the count)
+            app2.film.start();
+            await new Promise((r) => setTimeout(r, 2500));
+            await app2.film.stop({ t0: null, takeId: "ref" });
+            const a = await film2(two2, PW.ref1, 6, g), b = dead ? null : await film2(null, PW.ref2, 5, g);
+            state.textContent = PW.refWork;
+            res = P4.learnRef({ front: a.front, side: a.side, lookFront: b && b.front });
+          } else res = { ok: false, why: "camera" };
+        } catch (err) {
+          if (log3) log3.warn("room", "good position", err);
+          res = { ok: false, why: "camera" };
+        }
+        try {
+          app2.film.close();
+          if (app2.filmSide) app2.filmSide.close();
+          app2.mic.close();
+        } catch {
+        }
+        setting = null;
+        if (dead) return;
+        go.disabled = false;
+        part2.dataset.state = "idle";
+        if (res && res.ok) {
+          try {
+            globalThis.localStorage.setItem(POSTURE_REF, JSON.stringify({ v: 1, at: (/* @__PURE__ */ new Date()).toISOString(), ref: res.ref }));
+          } catch {
+          }
+          part2.dataset.result = "ok";
+          paint(res.ref.lookSame || !res.ref.toHand ? PW.refOkNoLook : PW.refOk);
+        } else {
+          part2.dataset.result = res && res.why || "camera";
+          paint(PW.refWhy[res && res.why] || PW.refWhy.unseen);
+        }
+      }
+      paint();
+      return part2;
+    }
     let clip2 = null;
     function practice() {
       const C = W3.clips;
@@ -37445,7 +37698,7 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         clearBtn.disabled = !n;
       }
       async function filmClip() {
-        if (clip2 || dead) return;
+        if (clip2 || setting || dead) return;
         shut();
         const c = Object.assign(newClip(), { label }), g = { phase: "ready", c, at: 0, timer: null };
         clip2 = g;

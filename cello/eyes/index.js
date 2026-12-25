@@ -13,6 +13,7 @@
 import { bodyFrom, framing, measures } from './body.js';
 import { findCello, findBow, grey, sideGap } from './vision.js';
 import { openHands, handBox, handFrame, HAND_CROP, HandCarry } from './hands.js';
+import { openFace, faceBox, headFrom, FACE_CROP } from './face.js';
 import { viewVerdicts, Coach, KEYS } from './checks.js';
 import { viewOf } from './view.js';
 import { AutoFrame, CROP_ASPECT, toCrop } from './autoframe.js';
@@ -78,10 +79,11 @@ async function openCamera(extra) {
  * the crop, and every check's verdict for this look. Each look goes to onLook(look).
  */
 const OPEN_STRINGS = [36, 43, 50, 57];   // C2, G2, D3, A3
-function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false }) {
-  const S = { stopped: false, pose: null, busy: false, last: 0, handle: 0, raf: 0, frames: 0, ms: 0, lastMs: 0, leans: [], frame: null, sounding: null, fingered: null, rvfc: false, hands: null, handsLoading: false, handLooks: 0, drill: null, rest: new HandRest(), carry: new HandCarry() };
+function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false, face = false, faceWhen = null }) {
+  const S = { stopped: false, pose: null, busy: false, last: 0, handle: 0, raf: 0, frames: 0, ms: 0, lastMs: 0, leans: [], frame: null, sounding: null, fingered: null, rvfc: false, hands: null, handsLoading: false, handLooks: 0, drill: null, rest: new HandRest(), carry: new HandCarry(), face: null, faceLoading: false };
   const hcan = hands ? (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(HAND_CROP, HAND_CROP) : Object.assign(el('canvas'), { width: HAND_CROP, height: HAND_CROP })) : null;
   const hctx = hcan ? hcan.getContext('2d') : null;
+  const fcan = face ? (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(FACE_CROP, FACE_CROP) : Object.assign(el('canvas'), { width: FACE_CROP, height: FACE_CROP })) : null, fctx = fcan ? fcan.getContext('2d') : null;
   const work = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(WORK_W, WORK_H) : Object.assign(el('canvas'), { width: WORK_W, height: WORK_H });
   const wctx = work.getContext('2d', { willReadFrequently: true }), g = new Float32Array(WORK_W * WORK_H);
   let auto = null;
@@ -143,24 +145,39 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
     const rest = D ? S.rest.add(fr.perf / 1000, m ? b : null) : null;
     // round 6: the left hand's frame, while a fingered note sounds or a hand drill has the hand at its place (the hand
     // model loads the first time either happens); every other look, so the page is not held twice as long
-    let hand = null;
+    let hand = null, handRan = false;
     if (hands && b && !dark && vw.can.hand && (S.fingered === true || (D && D.checks.includes('hand') && rest && rest.at))) {
       if (!S.hands && !S.handsLoading) { S.handsLoading = true; openHands({ key: 'film:' + key }).then((h) => { if (S.stopped) h.close(); else S.hands = h; }, (err) => safe(() => console.warn('eyes: the hand model did not load', err))); }
       const hb = S.hands && (S.handLooks++ % 2 === 0) ? handBox(bCam) : null;
       if (hb) {
         hctx.fillStyle = '#000'; hctx.fillRect(0, 0, HAND_CROP, HAND_CROP);
         hctx.drawImage(video, hb.x, hb.y, hb.w, hb.h, 0, 0, HAND_CROP, HAND_CROP);
-        const hl = await S.hands.send(hcan);
+        const hl = await S.hands.send(hcan); handRan = true;
         if (S.stopped) return;
         hand = hl ? handFrame(hl.map((q) => [q[0] * HAND_CROP, q[1] * HAND_CROP, q[2] * HAND_CROP])) : null;
         if (hand) { hand.box = hb; hand.points = hl; }
         S.carry.seen(S.frames, hand, bCam);
       } else if (S.hands) hand = S.carry.carry(S.frames, bCam);   // (the look the model sits out: the frame one look ago, if the hand has not moved)
     }
+    // round 7: his face, for where his head and eyes point, while he is seen from the front. Only while a take is being
+    // filmed (`faceWhen`): between takes nothing reads it, and a third model in every look would hold the page for
+    // nothing. On a computer where a look is already slow, the face model sits out the looks in which the hand model
+    // ran, so no look carries all three (the assessment reads the nose and ears for those looks)
+    let head = null;
+    const slowLook = S.lastMs > 160;
+    if (face && (!faceWhen || safe(faceWhen) === true) && !(slowLook && handRan) && b && !dark && (vw.view === 'front' || vw.view === 'partly' || vw.view === 'angled')) {
+      if (!S.face && !S.faceLoading) { S.faceLoading = true; openFace({ key: 'film:' + key }).then((h) => { if (S.stopped) h.close(); else S.face = h; }, (err) => safe(() => console.warn('eyes: the face model did not load', err))); }
+      const fb = S.face ? faceBox(bCam) : null;
+      if (fb) {
+        fctx.fillStyle = '#000'; fctx.fillRect(0, 0, FACE_CROP, FACE_CROP); fctx.drawImage(video, fb.x, fb.y, fb.w, fb.h, 0, 0, FACE_CROP, FACE_CROP);
+        const fl = await S.face.send(fcan); if (S.stopped) return;
+        head = fl ? headFrom(fl) : null; if (head) head.box = fb;
+      }
+    }
     const lean = leanOf(S.leans, fr.perf / 1000);
     const v = viewVerdicts({ frame: dark ? { ok: false, why: 'dark' } : frame, m, b, bow, lean, sounding: S.sounding, fingered: S.fingered, gap: gap && gap.ok ? gap.gap : null, hand, drill, rest }, dark ? { view: 'nobody', can: {} } : vw);
     S.frames++; S.ms += performance.now() - t0; S.lastMs = performance.now() - tStart;
-    safe(onLook, { perf: fr.perf, timeSure: fr.sure, lm, box, cam: { w: CW, h: CH }, b, bCam, frame, view: dark ? 'nobody' : vw.view, can: vw.can, dark, cello, bow, lean, gap: gap && gap.ok ? gap.gap : null, hand, verdicts: v, sounding: S.sounding, fingered: S.fingered, drill, rest, work: { w: WORK_W, h: WORK_H } });
+    safe(onLook, { perf: fr.perf, timeSure: fr.sure, lm, box, cam: { w: CW, h: CH }, b, bCam, frame, view: dark ? 'nobody' : vw.view, can: vw.can, dark, cello, bow, lean, gap: gap && gap.ok ? gap.gap : null, hand, head, verdicts: v, sounding: S.sounding, fingered: S.fingered, drill, rest, work: { w: WORK_W, h: WORK_H } });
   }
 
   const api = {
@@ -175,7 +192,7 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
       S.fingered = s.sounding === true && typeof s.midi === 'number' && Number.isFinite(s.midi) ? !OPEN_STRINGS.some((o) => Math.abs(s.midi - o) < 0.5) : s.sounding === false ? false : null;
     },
     drill(k) { const d = drillOf(k); if (d !== S.drill) { S.drill = d; S.rest.reset(); } },
-    stop() { if (S.stopped) return; S.stopped = true; clearTimeout(S.dog); if (S.hands) safe(() => S.hands.close()); S.hands = null; safe(() => video.cancelVideoFrameCallback && video.cancelVideoFrameCallback(S.handle)); cancelAnimationFrame(S.raf); if (S.pose) safe(() => S.pose.close()); S.pose = null; },
+    stop() { if (S.stopped) return; S.stopped = true; clearTimeout(S.dog); if (S.hands) safe(() => S.hands.close()); S.hands = null; if (S.face) safe(() => S.face.close()); S.face = null; safe(() => video.cancelVideoFrameCallback && video.cancelVideoFrameCallback(S.handle)); cancelAnimationFrame(S.raf); if (S.pose) safe(() => S.pose.close()); S.pose = null; },
   };
   return api;
 }
@@ -207,7 +224,7 @@ export async function film(opts = {}) {
   const setPhase = (p) => { if (p === phase) return; phase = p; safe(opts.onState, { phase, view: lastView, role }); };
   safe(opts.onState, { phase, view: lastView, role });
   const W = watcher(video, {
-    complexity: opts.complexity, key: role + ':' + (opts.deviceId || ''), hands: role === 'front' && opts.hands !== false,
+    complexity: opts.complexity, key: role + ':' + (opts.deviceId || ''), hands: role === 'front' && opts.hands !== false, face: role === 'front' && opts.face !== false, faceWhen: () => takes.size > 0,
     onModel: (ok) => setPhase(ok ? 'watching' : 'no-model'),
     onLook: (look) => { lastView = look.view; if (clipper) clipper.box(look.box, look.cam.w, look.cam.h); for (const t of takes) t._look(look); },
   });
@@ -230,7 +247,7 @@ export async function film(opts = {}) {
         if (done) return; const at = toClock(look.perf); if (at < startedAt - 0.15) return;   // a picture taken before the take began
         looks++; if (look.timeSure) sure++;
         tl.cam = look.cam; lastBox = look.box; if (inWorker) clipper.box(look.box, look.cam.w, look.cam.h);
-        tl.add({ t: at, lm: look.lm, box: look.box, verdicts: look.verdicts, bow: look.bow && look.bow.ok ? look.bow.angle : null, cello: look.cello && look.cello.ok ? look.cello.angle : null, sounding: look.sounding, gap: look.gap, hand: look.hand ? { round: look.hand.round, flat: look.hand.flat } : null, drill: look.drill });
+        tl.add({ t: at, lm: look.lm, box: look.box, verdicts: look.verdicts, bow: look.bow && look.bow.ok ? look.bow.angle : null, cello: look.cello && look.cello.ok ? look.cello.angle : null, sounding: look.sounding, gap: look.gap, hand: look.hand ? { round: look.hand.round, flat: look.hand.flat } : null, head: look.head, drill: look.drill });
         coach.step(look.verdicts, at, look.view !== 'nobody' && look.view !== 'head');
       },
       _frame(fr) { if (done || inWorker || !recOk || !lastBox) return; rec.add(video, lastBox, toClock(fr.perf)); },
@@ -265,7 +282,7 @@ export async function film(opts = {}) {
     clearInterval(tick); if (clipper) clipper.close(); W.stop(); safe(() => stream.getTracks().forEach((tr) => tr.stop())); safe(() => { video.srcObject = null; video.remove(); });
     setPhase('closed');
   }
-  return { ok: true, role, take, close, hear: W.hear, state: () => ({ role, phase, view: lastView, frames: W.S.frames, ms: W.S.frames ? Math.round(W.S.ms / W.S.frames) : 0, model: !!W.S.pose, hands: !!W.S.hands, drill: W.S.drill, closed, takes: takes.size, capture: W.S.rvfc }) };
+  return { ok: true, role, take, close, hear: W.hear, state: () => ({ role, phase, view: lastView, frames: W.S.frames, ms: W.S.frames ? Math.round(W.S.ms / W.S.frames) : 0, model: !!W.S.pose, hands: !!W.S.hands, face: !!W.S.face, drill: W.S.drill, closed, takes: takes.size, capture: W.S.rvfc }) };
 }
 
 /* ---------- warming the model before any camera opens ---------- */
@@ -279,7 +296,9 @@ let warmth = null;
  * @param {{hands?: boolean}} [o]
  * @returns {Promise<{ok: true, ms: number, hands: boolean} | {ok: false, code: string, message: string}>} ms: how long it took
  */
+let faceWarm = null;
 export function warm(o = {}) {
+  if (o && o.face && supported() && !faceWarm) faceWarm = new Promise((r) => setTimeout(r, 50)).then(() => (warmth ? warmth.pose : null)).then(() => openFace({ key: 'warm' })).catch(() => { faceWarm = null; return null; });
   if (!supported()) return Promise.resolve(fail('unsupported'));
   const t0 = performance.now(), wantHands = !!(o && o.hands);
   if (!warmth) { const W0 = { pose: null, hands: null }; W0.pose = openPose({ key: 'warm' }).catch((err) => { if (warmth === W0) warmth = null; throw err; }); warmth = W0; }
@@ -294,6 +313,7 @@ export function warm(o = {}) {
 export function cool() {
   const W = warmth; warmth = null; if (!W) return;
   W.pose.then((p) => p.close(), () => {}); if (W.hands) W.hands.then((h) => h && h.close(), () => {});
+  if (faceWarm) { faceWarm.then((h) => h && h.close(), () => {}); faceWarm = null; }
 }
 
 /* ---------- the mirror (round 2) ---------- */

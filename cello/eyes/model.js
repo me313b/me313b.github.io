@@ -33,6 +33,25 @@ export function canRun() {
   } catch { return false; }
 }
 
+/* The models start strictly one after another, whoever asks (the pose model, the hand model, the face model; a warm
+   and a camera's own first need of one). The MediaPipe solutions share names on the page while they start, so two
+   starting at once take each other's files ("File not found: eyes/face/hands_solution_packed_assets.data"). */
+let starting = Promise.resolve();
+/** Run `fn` (a model's whole start) when every start asked for before it has ended, well or badly. */
+export function oneStart(fn) {
+  const p = starting.then(fn, fn);
+  starting = p.then(() => null, () => null);
+  return p;
+}
+/** A model's first look, on an empty picture, inside its start: the files it fetches only then are fetched in its turn. */
+export async function firstLook(solution) {
+  try {
+    const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(64, 64) : Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+    const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 64, 64);
+    await solution.send({ image: c });
+  } catch { /* the real looks will tell */ }
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
@@ -55,7 +74,7 @@ let shared = null, users = 0, queue = Promise.resolve(), lastKey = null;
  */
 export async function openPose(opt = {}) {
   const base = modelBase();
-  if (!shared) shared = (async () => {
+  if (!shared) shared = oneStart(async () => {
     if (!globalThis.Pose) { loading = loading || loadScript(base + FILES + 'pose.js'); try { await loading; } catch (err) { loading = null; throw err; } }
     const Pose = globalThis.Pose;
     if (typeof Pose !== 'function') throw new Error('pose model missing');
@@ -63,9 +82,9 @@ export async function openPose(opt = {}) {
     pose.setOptions({ modelComplexity: opt.complexity === 0 ? 0 : 1, smoothLandmarks: true, enableSegmentation: false, smoothSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5, selfieMode: false });
     const box = { pose, last: null };
     pose.onResults((r) => { box.last = r && r.poseLandmarks ? r.poseLandmarks.map((p) => [p.x, p.y, p.z, p.visibility == null ? 1 : p.visibility]) : null; });
-    await pose.initialize();
+    await pose.initialize(); await firstLook(pose); box.last = null;
     return box;
-  })().catch((err) => { shared = null; throw err; });
+  }).catch((err) => { shared = null; throw err; });
   const box = await shared; users++;
   const key = opt.key || 'camera' + users;
   let closed = false;

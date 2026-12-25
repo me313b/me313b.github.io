@@ -6,7 +6,7 @@
    What is judged is only the frame: round fingers, not flat along the neck. Which string, which finger and which
    note stay with the sound. The thumb behind the neck and a straight wrist are not judged: from the front the thumb is
    hidden behind the neck, and there is no family picture of a bent wrist to set a limit on (docs/api/eyes.md 6). */
-import { modelBase } from './model.js';
+import { modelBase, oneStart, firstLook } from './model.js';
 
 export const HAND_CROP = 224;   // the crop's size in pixels, square
 
@@ -30,16 +30,16 @@ let shared = null, users = 0, queue = Promise.resolve(), lastKey = null;
  */
 export async function openHands(opt = {}) {
   const base = modelBase();
-  if (!shared) shared = (async () => {
+  if (!shared) shared = oneStart(async () => {
     if (!globalThis.Hands) { loading = loading || loadScript(base + 'hands/hands.js'); try { await loading; } catch (err) { loading = null; throw err; } }
     const Hands = globalThis.Hands; if (typeof Hands !== 'function') throw new Error('hand model missing');
     const hands = new Hands({ locateFile: (f) => base + 'hands/' + f });
     hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5, selfieMode: false });
     const box = { hands, last: null };
     hands.onResults((r) => { box.last = r && r.multiHandLandmarks && r.multiHandLandmarks[0] ? r.multiHandLandmarks[0].map((p) => [p.x, p.y, p.z]) : null; });
-    await hands.initialize();
+    await hands.initialize(); await firstLook(hands); box.last = null;
     return box;
-  })().catch((err) => { shared = null; throw err; });
+  }).catch((err) => { shared = null; throw err; });
   const box = await shared; users++;
   const key = opt.key || 'hands' + users;
   let closed = false;

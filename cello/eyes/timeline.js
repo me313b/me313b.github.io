@@ -55,7 +55,7 @@ export class Timeline {
       v: TIMELINE_VERSION, kind: 'pose', takeId, camera: this.camera, clock: 'tape', hz, t0: Math.round(t0 * 1000) / 1000, n,
       clockSd, cam: { w: CW, h: CH }, crop: { w: this.crop.w, h: this.crop.h }, points: POINTS.slice(),
       pts: [], vis: [], box: [], view: '', sound: '',
-      m: { headUp: [], fwd: [], rUpper: [], rFore: [], lUpper: [], lFore: [], bow: [], cello: [], tilt: [], headTilt: [], neck: [], noseEar: [], sway: [], feetGap: [], yaw: [], lHandUp: [], gap: [], round: [], flat: [] },
+      m: { headUp: [], fwd: [], rUpper: [], rFore: [], lUpper: [], lFore: [], bow: [], cello: [], tilt: [], headTilt: [], neck: [], noseEar: [], sway: [], feetGap: [], yaw: [], lHandUp: [], gap: [], round: [], flat: [], hy: [], hp: [], gy: [], gp: [] },
       checks: {}, summary: null,
     };
     for (const k of CHECKS) out.checks[k] = '';
@@ -94,6 +94,8 @@ export class Timeline {
       out.m.yaw.push(m && vw.can.look ? r0(m.yaw * 100) : null); out.m.lHandUp.push(m && vw.can.home ? r0(m.lHandUp * 100) : null);
       out.m.gap.push(s && vw.can.away && typeof s.gap === 'number' ? r0(s.gap * 100) : null);
       out.m.round.push(s && vw.can.hand && s.hand && typeof s.hand.round === 'number' ? r0(s.hand.round) : null); out.m.flat.push(s && vw.can.hand && s.hand && typeof s.hand.flat === 'number' ? r0(s.hand.flat) : null);
+      // round 7: the head's turn and tip and, with the eyes in it, where he looks (degrees; + his left, + down)
+      for (const k of ['hy', 'hp', 'gy', 'gp']) out.m[k].push(s && s.head && Number.isFinite(s.head[k]) ? r0(s.head[k]) : null);
       for (const k of CHECKS) {
         if (k === 'path') { out.checks.path += vw.can.path ? (s && s.sounding !== false ? 'u' : '-') : '-'; continue; }   // filled in below from the whole take
         const ver = s && s.verdicts && s.verdicts[k];
