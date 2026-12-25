@@ -83,8 +83,8 @@ async function openCamera(extra) {
  * the crop, and every check's verdict for this look. Each look goes to onLook(look).
  */
 const OPEN_STRINGS = [36, 43, 50, 57];   // C2, G2, D3, A3
-function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false, face = false, faceWhen = null, fastWhen = null }) {
-  const S = { stopped: false, pose: null, busy: false, last: 0, handle: 0, raf: 0, frames: 0, ms: 0, lastMs: 0, leans: [], frame: null, sounding: null, fingered: null, rvfc: false, hands: null, handsLoading: false, handLooks: 0, drill: null, rest: new HandRest(), carry: new HandCarry(), face: null, faceLoading: false };
+function watcher(video, { complexity, onLook, onModel, key = 'front', hands = false, face = false, faceWhen = null, fastWhen = null, onGlimpse = null }) {
+  const S = { stopped: false, pose: null, busy: false, last: 0, handle: 0, raf: 0, frames: 0, ms: 0, lastMs: 0, leans: [], frame: null, sounding: null, fingered: null, rvfc: false, hands: null, handsLoading: false, handLooks: 0, glBox: null, glAt: 0, glMs: 0, lastG: 0, drill: null, rest: new HandRest(), carry: new HandCarry(), face: null, faceLoading: false };
   const hcan = hands ? (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(HAND_CROP, HAND_CROP) : Object.assign(el('canvas'), { width: HAND_CROP, height: HAND_CROP })) : null;
   const hctx = hcan ? hcan.getContext('2d') : null;
   const fcan = face ? (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(FACE_CROP, FACE_CROP) : Object.assign(el('canvas'), { width: FACE_CROP, height: FACE_CROP })) : null, fctx = fcan ? fcan.getContext('2d') : null;
@@ -114,10 +114,28 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
     const t = performance.now();
     // a look takes the page for a while (the model runs here): on a slow computer look less often, so the video's
     // frames still get their turn
-    const quick = !!fastWhen && S.lastMs > 0 && S.lastMs <= 45 && safe(fastWhen) === true;   // (a slow computer keeps the old, gentler pace)
+    const during = !!fastWhen && safe(fastWhen) === true;
+    // round 8: between two looks of his body, his head alone (the face reader on the place his face was last found): a
+    // small, quick job, so a short glance at his left hand falls in several readings even when the body model is slow
+    const glimpsing = during && !!S.face && !!S.glBox && t - S.glAt < 450 && (S.glMs || 0) <= 30;
+    if (glimpsing && !S.busy && t - S.lastG >= 30 && t - S.last >= 25 && t - S.last < Math.max(MIN_GAP_MS, Math.min(1500, 2 * S.lastMs)) && video.readyState >= 2 && !document.hidden) {
+      S.busy = true; S.lastG = t;
+      glimpse(S.frame).catch(() => {}).finally(() => { S.busy = false; });
+      return;
+    }
+    const quick = during && !glimpsing && S.lastMs > 0 && S.lastMs <= 45;   // (no face to read between looks: whole looks faster; a slow computer keeps the old, gentler pace)
     if (S.busy || t - S.last < (quick ? Math.max(FAST_GAP_MS, Math.min(1500, FAST_SHARE * S.lastMs)) : Math.max(MIN_GAP_MS, Math.min(1500, 2 * S.lastMs))) || video.readyState < 2 || !video.videoWidth || document.hidden) return;
     S.last = t; S.busy = true;
     look(S.frame).catch((err) => safe(() => console.warn('eyes', err))).finally(() => { S.busy = false; });
+  }
+
+  async function glimpse(fr) {
+    const t0 = performance.now(), fb = S.glBox, f = S.face; if (!fb || !f || S.stopped) return;
+    fctx.fillStyle = '#000'; fctx.fillRect(0, 0, FACE_CROP, FACE_CROP); fctx.drawImage(video, fb.x, fb.y, fb.w, fb.h, 0, 0, FACE_CROP, FACE_CROP);
+    const fl = await f.send(fcan); if (S.stopped) return;
+    const head = fl ? headFrom(fl) : null; if (head) head.box = fb;
+    S.glMs = performance.now() - t0; S.lastG = performance.now();
+    safe(onGlimpse, { perf: fr.perf, head });
   }
 
   async function look(fr) {
@@ -176,7 +194,7 @@ function watcher(video, { complexity, onLook, onModel, key = 'front', hands = fa
       if (fb) {
         fctx.fillStyle = '#000'; fctx.fillRect(0, 0, FACE_CROP, FACE_CROP); fctx.drawImage(video, fb.x, fb.y, fb.w, fb.h, 0, 0, FACE_CROP, FACE_CROP);
         const fl = await S.face.send(fcan); if (S.stopped) return;
-        head = fl ? headFrom(fl) : null; if (head) head.box = fb;
+        head = fl ? headFrom(fl) : null; if (head) { head.box = fb; S.glBox = fb; S.glAt = performance.now(); }
       }
     }
     const lean = leanOf(S.leans, fr.perf / 1000);
@@ -247,6 +265,7 @@ export async function film(opts = {}) {
   const W = watcher(video, {
     complexity: opts.complexity, key: role + ':' + (opts.deviceId || ''), hands: role === 'front' && opts.hands !== false, face: role === 'front' && opts.face !== false, faceWhen: () => takes.size > 0, fastWhen: role === 'front' ? () => takes.size > 0 : null,
     onModel: (ok) => setPhase(ok ? 'watching' : 'no-model'),
+    onGlimpse: (g) => { for (const t of takes) t._glimpse(g); },
     onLook: (look) => { lastView = look.view; if (clipper) clipper.box(look.box, look.cam.w, look.cam.h); for (const t of takes) t._look(look); },
   });
   W.onFrame = (fr) => { for (const t of takes) t._frame(fr); };
@@ -260,7 +279,7 @@ export async function film(opts = {}) {
     const myDrill = drillOf(drill); if (myDrill) W.drill(myDrill);
     const endDrill = () => { if (myDrill && W.S.drill === myDrill) W.drill(null); };
     const tl = new Timeline({ cam: { w: video.videoWidth || 640, h: video.videoHeight || 360 }, crop: { w: CLIP.width, h: CLIP.height }, camera: role, drill: myDrill });
-    const coach = new Coach(), startedAt = toClock(performance.now()); let done = false, lastBox = null, sure = 0, looks = 0, recOk = false;
+    const coach = new Coach(), startedAt = toClock(performance.now()); let done = false, lastBox = null, sure = 0, looks = 0, recOk = false, lastS = null, glimpses = 0;
     const inWorker = !!clipper, clipId = inWorker ? clipper.take() : null, rec = inWorker ? null : new ClipRecorder();
     const opening = inWorker ? clipperReady : rec.open().then((ok) => { recOk = ok; return ok; });
     const t = {
@@ -268,9 +287,11 @@ export async function film(opts = {}) {
         if (done) return; const at = toClock(look.perf); if (at < startedAt - 0.15) return;   // a picture taken before the take began
         looks++; if (look.timeSure) sure++;
         tl.cam = look.cam; lastBox = look.box; if (inWorker) clipper.box(look.box, look.cam.w, look.cam.h);
-        tl.add({ t: at, lm: look.lm, box: look.box, verdicts: look.verdicts, bow: look.bow && look.bow.ok ? look.bow.angle : null, cello: look.cello && look.cello.ok ? look.cello.angle : null, sounding: look.sounding, gap: look.gap, hand: look.hand ? { round: look.hand.round, flat: look.hand.flat } : null, head: look.head, drill: look.drill });
+        tl.add(lastS = { t: at, lm: look.lm, box: look.box, verdicts: look.verdicts, bow: look.bow && look.bow.ok ? look.bow.angle : null, cello: look.cello && look.cello.ok ? look.cello.angle : null, sounding: look.sounding, gap: look.gap, hand: look.hand ? { round: look.hand.round, flat: look.hand.flat } : null, head: look.head, drill: look.drill });
         coach.step(look.verdicts, at, look.view !== 'nobody' && look.view !== 'head');
       },
+      // (his head read between two looks: the body as it was last seen, the head as it is now)
+      _glimpse(g) { if (done || !lastS) return; const at = toClock(g.perf); if (!(at > lastS.t + 0.01) || at - lastS.t > 0.45) return; glimpses++; tl.add(Object.assign({}, lastS, { t: at, head: g.head })); },
       _frame(fr) { if (done || inWorker || !recOk || !lastBox) return; rec.add(video, lastBox, toClock(fr.perf)); },
       /**
        * The take's pose and video. `t0` (the tape's t0 on the same clock) puts both on the tape's clock.
@@ -289,7 +310,7 @@ export async function film(opts = {}) {
         // round 8: when the looks came fast, the same looks on a finer grid, for the posture assessment alone. It rides on
         // the pose without being part of it (not kept, not sent): everything else reads the ten a second grid as before
         const secs = Math.max(0.5, endAt - startedAt);
-        if (role === 'front' && looks / secs >= FINE_RATE) safe(() => { const was = tl.hz; tl.hz = FINE_HZ; let fine = null; try { fine = tl.toJSON({ takeId, from: startedAt - shift, to: endAt - shift, clockSd: looks && sure / looks > 0.8 ? 0.03 : 0.06 }); } finally { tl.hz = was; } if (fine) { fine.clock = pose.clock; Object.defineProperty(pose, 'fine', { value: fine, enumerable: false, writable: true, configurable: true }); } });
+        if (role === 'front' && (looks + glimpses) / secs >= FINE_RATE) safe(() => { const was = tl.hz; tl.hz = FINE_HZ; let fine = null; try { fine = tl.toJSON({ fine: true, takeId, from: startedAt - shift, to: endAt - shift, clockSd: looks && sure / looks > 0.8 ? 0.03 : 0.06 }); } finally { tl.hz = was; } if (fine) { fine.clock = pose.clock; Object.defineProperty(pose, 'fine', { value: fine, enumerable: false, writable: true, configurable: true }); } });
         if (clip) { clip.t0 = Math.round((clip.t0 - shift) * 1000) / 1000; clip.clock = pose.clock; clip.keys = clip.chunks.filter((c) => c.key).length; clip.made = inWorker ? 'worker' : 'page'; }
         return { pose, video: clip, facts: coach.facts() };
       },

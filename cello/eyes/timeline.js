@@ -47,7 +47,7 @@ export class Timeline {
    * The timeline, on a 10 a second grid from `from` to `to` (tape seconds; default the first and last look).
    * @returns {object} docs/api/eyes.md section 5
    */
-  toJSON({ takeId = null, from, to, clockSd = null } = {}) {
+  toJSON({ takeId = null, from, to, clockSd = null, fine = false } = {}) {
     const L = this.looks.slice().sort((a, b) => a.t - b.t), hz = this.hz, step = 1 / hz;
     const t0 = from != null ? from : L.length ? L[0].t : 0, t1 = to != null ? to : L.length ? L[L.length - 1].t : t0;
     const n = Math.max(0, Math.floor((t1 - t0) * hz + 1e-6) + 1), { w: CW, h: CH } = this.cam;
@@ -95,6 +95,9 @@ export class Timeline {
       out.m.gap.push(s && vw.can.away && typeof s.gap === 'number' ? r0(s.gap * 100) : null);
       out.m.round.push(s && vw.can.hand && s.hand && typeof s.hand.round === 'number' ? r0(s.hand.round) : null); out.m.flat.push(s && vw.can.hand && s.hand && typeof s.hand.flat === 'number' ? r0(s.hand.flat) : null);
       // round 7: the head's turn and tip and, with the eyes in it, where he looks (degrees; + his left, + down)
+      // (round 8, the finer grid only: which look of his head this sample is, so a head read between two looks of his
+      // body counts as a look of its own)
+      if (fine) (out.m.hk = out.m.hk || []).push(s ? j % 100 : null);
       for (const k of ['hy', 'hp', 'gy', 'gp']) out.m[k].push(s && s.head && Number.isFinite(s.head[k]) ? r0(s.head[k]) : null);
       for (const k of CHECKS) {
         if (k === 'path') { out.checks.path += vw.can.path ? (s && s.sounding !== false ? 'u' : '-') : '-'; continue; }   // filled in below from the whole take

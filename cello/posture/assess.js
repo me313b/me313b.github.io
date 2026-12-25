@@ -52,6 +52,7 @@ export const LIMITS = Object.freeze({
   cello: { ok: 0.32, away: 0.45, over: 0.14, stay: 0.05 },
   hold: { lookFast: 0.15, seat: 1, cello: 1, level: 1.5, hand: 0.5, slip: 1.5, look: 0.25, lookElse: 0.4, bow: 1.5 },   // seconds before something counts
   looks: { head: 2, other: 3, headFast: 3, otherFast: 5 },                                                          // and separate looks of the camera
+  gapLook: 0.55,                                                                         // (fast reading: two pieces of a look at his hand this close are one look)
   gap: 0.35,                                                                             // a break shorter than this does not end it
   unseen: 1.5,                                                                           // nor does this long with nothing seen
   short: 6,                                                                              // a go shorter than this is not judged
@@ -281,8 +282,12 @@ function lanesOf(front, side, notes, ref) {
   // what lasts, only: a flick of the hand or a nod is not leaving the position. (His hand going down and his hand going
   // elsewhere are one leaving; a slip along the neck is told only where a finger should have been down for some of it,
   // 0.4 s or more: through open strings alone the hand may rest lower on the neck, so long as it stays on it.)
-  const fr = { head: fF || fresh, hand: fF || fresh, level: fF || fresh, bow: fF || fresh, cello: fS || fresh, seat: fresh };
-  const opt = (k, c) => ({ fresh: fr[k] || fresh, looks: k === 'head' ? (fast ? L.looks.headFast : L.looks.head) : (fast ? L.looks.otherFast : L.looks.other), unseen: k === 'head' ? 0 : L.unseen, peak: k === 'head' && (c || 'h') === 'h' ? sev.head : null, strong: k === 'head' ? lv[c || 'h'] : k === 'seat' ? lv.seat : k === 'cello' ? lv.cello : k === 'hand' ? (c === 'c' ? lv.slip : lv.gone) : null });
+  // (the finer grid says which reading of his head each sample is: his head may be read between two looks of his body)
+  const hk = front && front.m && Array.isArray(front.m.hk) ? front.m.hk : null, fH = hk ? hk.map((v, i) => v != null && (i === 0 || v !== hk[i - 1])) : null;
+  let nBody = 0; for (let i = 0; i < n; i++) if (fresh[i]) nBody++;
+  const fastBody = fast && nBody / Math.max(1, n / hz) >= 14;
+  const fr = { head: fH || fF || fresh, hand: fF || fresh, level: fF || fresh, bow: fF || fresh, cello: fS || fresh, seat: fresh };
+  const opt = (k, c) => ({ fresh: fr[k] || fresh, looks: k === 'head' ? (fast ? L.looks.headFast : L.looks.head) : (fastBody ? L.looks.otherFast : L.looks.other), unseen: k === 'head' ? 0 : L.unseen, peak: k === 'head' && (c || 'h') === 'h' ? sev.head : null, strong: k === 'head' ? lv[c || 'h'] : k === 'seat' ? lv.seat : k === 'cello' ? lv.cello : k === 'hand' ? (c === 'c' ? lv.slip : lv.gone) : null });
   const holdOnly = (k, groups, hold, keepIf) => { const keep = new Array(n).fill(false); groups.forEach((want) => runs(lane[k], want, hz, k === 'hand' && want === 'c' ? L.hold.slip : hold, L.gap, opt(k, want[0])).forEach((r) => { if (keepIf && !keepIf(want, r)) return; for (let i = r.i; i < r.j; i++) if (want.includes(lane[k][i])) keep[i] = true; })); const calm = k === 'head' ? 'm' : 'o', all = groups.join(''); lane[k] = lane[k].split('').map((c, i) => (all.includes(c) && !keep[i] ? calm : c)).join(''); };
   const fingSecs = (r) => { let c = 0; for (let i = r.i; i < r.j; i++) if (fing[i]) c++; return c / hz; };
   holdOnly('seat', ['f'], L.hold.seat); holdOnly('cello', ['f'], L.hold.cello); holdOnly('level', ['f'], L.hold.level); holdOnly('hand', ['da', 'c'], L.hold.hand, (want, r) => want !== 'c' || fingSecs(r) >= 0.4); holdOnly('bow', ['f'], L.hold.bow); holdOnly('head', ['h'], fast ? L.hold.lookFast : L.hold.look); holdOnly('head', ['b', 'w'], L.hold.lookElse);
@@ -336,7 +341,7 @@ function assess0({ front = null, side = null, notes = [], ref = null } = {}) {
 
   // ---- where he looked ----
   const looks = [];
-  for (const [c, to] of [['h', 'hand'], ['b', 'bow'], ['w', 'away']]) runs(lane.head, c, hz, c === 'h' ? (X.fast ? L.hold.lookFast : L.hold.look) : L.hold.lookElse, L.gap, X.opt('head', c)).filter(inPlay).map(clipRun).filter((r) => r.b > r.a).forEach((r) => {
+  for (const [c, to] of [['h', 'hand'], ['b', 'bow'], ['w', 'away']]) runs(lane.head, c, hz, c === 'h' ? (X.fast ? L.hold.lookFast : L.hold.look) : L.hold.lookElse, c === 'h' && X.fast ? L.gapLook : L.gap, X.opt('head', c)).filter(inPlay).map(clipRun).filter((r) => r.b > r.a).forEach((r) => {
     const x = to === 'hand' ? lookNote(N, r.a, r.b) : noteAt(N, r.a + 0.15);
     // how sure: the face reader saw it (not only the nose and ears), how far past the limit, in how many looks
     let fc = 0, k = 0; for (let q = r.i; q < r.j; q++) if (lane.head[q] === c) { k++; if (X.faceAt[q]) fc++; }
