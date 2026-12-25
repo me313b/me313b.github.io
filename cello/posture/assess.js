@@ -53,6 +53,7 @@ export const LIMITS = Object.freeze({
   hold: { lookFast: 0.15, seat: 1, cello: 1, level: 1.5, hand: 0.5, slip: 1.5, look: 0.25, lookElse: 0.4, bow: 1.5 },   // seconds before something counts
   looks: { head: 2, other: 3, headFast: 3, otherFast: 5 },                                                          // and separate looks of the camera
   gapLook: 0.55,                                                                         // (fast reading: two pieces of a look at his hand this close are one look)
+  rest: [0.15, 0.62],                                                                    // a hand held on the cello's shoulder: this far down his body (0 shoulders, 1 hips)
   gap: 0.35,                                                                             // a break shorter than this does not end it
   unseen: 1.5,                                                                           // nor does this long with nothing seen
   short: 6,                                                                              // a go shorter than this is not judged
@@ -375,7 +376,14 @@ function assess0({ front = null, side = null, notes = [], ref = null } = {}) {
     const x = noteAt(N, r.a + (part === 'hand' ? 0.25 : 0)), k = x ? N.indexOf(x) : -1;
     // how it began: the seat may sink over seconds or drop at once (was he already part of the way down a second or so before?)
     let how = 'at once'; if (part === 'seat') { const w = []; for (let q = Math.max(0, r.i - Math.round(1.6 * hz)); q <= r.i - Math.round(0.9 * hz); q++) if (q >= 0 && fin(X.sev.seat[q])) w.push(X.sev.seat[q]); how = w.length >= 3 && med(w) >= 0.3 ? 'slowly' : 'at once'; }
-    let kind = what[part]; if (part === 'hand') { if (c === 'c') kind = 'slip'; else { let d = 0, a2 = 0; for (let q = r.i; q < r.j; q++) { if (lane.hand[q] === 'd') d++; else if (lane.hand[q] === 'a') a2++; } kind = d >= a2 ? 'down' : 'off'; } }
+    let kind = what[part]; if (part === 'hand') { if (c === 'c') kind = 'slip'; else { let d = 0, a2 = 0; for (let q = r.i; q < r.j; q++) { if (lane.hand[q] === 'd') d++; else if (lane.hand[q] === 'a') a2++; } kind = d >= a2 ? 'down' : 'off';
+      // (round 8) not dropped all the way: his hand off the neck but held at chest height, where the wide top of the
+      // cello is, and staying there. Told apart from a hand in his lap by how far down his body the wrist is
+      // (0: level with his shoulders, 1: level with his hips; without his hips in the picture, a body is about one and
+      // a half shoulder widths long)
+      const fs = []; if (X.F) for (let q = r.i; q < r.j; q++) { const bd = X.F.body[q]; if (!bd || !bd.q || !bd.q.lWrist || 'da'.indexOf(lane.hand[q]) < 0) continue; const hp = bd.q.lHip && bd.q.rHip && Math.min(bd.q.lHip.v, bd.q.rHip.v) >= 4 ? (bd.q.lHip.y + bd.q.rHip.y) / 2 : bd.sm.y + 1.5 * bd.sw; if (hp > bd.sm.y + 0.6 * bd.sw) fs.push((bd.q.lWrist.y - bd.sm.y) / (hp - bd.sm.y)); }
+      if (fs.length >= 3) { const s2 = fs.slice().sort((x, y) => x - y), mid = s2[s2.length >> 1], spread = s2[Math.floor(s2.length * 0.85)] - s2[Math.floor(s2.length * 0.15)]; if (mid >= L.rest[0] && mid <= L.rest[1] && spread <= 0.3) kind = 'rest'; }
+    } }
     // what else was happening
     const why = []; const near = (from, to, list) => list.some((q) => q.a < to && q.b > from);
     if (part !== 'hand' && near(r.a - 0.8, Math.min(r.b, r.a + 1.5), handLooks)) why.push('look');

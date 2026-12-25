@@ -10,8 +10,8 @@
      · no empty value is ever null: a number that is not known is the empty text ''. */
 import { ALGO } from './assess.js';
 
-const PARTS = ['seat', 'cello', 'hand', 'level', 'bow'], LANES = ['seat', 'cello', 'hand', 'level', 'head', 'bow', 'all'], KINDS = ['slump', 'away', 'uneven', 'down', 'off', 'slip'], WHYS = ['look', 'bow', 'open', 'rest', 'mistake', 'crossing', 'sinking', 'end'], TO = ['hand', 'bow', 'away'];
-const PART_OF = { slump: 'seat', away: 'cello', uneven: 'level', down: 'hand', off: 'hand', slip: 'hand' };
+const PARTS = ['seat', 'cello', 'hand', 'level', 'bow'], LANES = ['seat', 'cello', 'hand', 'level', 'head', 'bow', 'all'], KINDS = ['slump', 'away', 'uneven', 'down', 'off', 'slip', 'rest'], WHYS = ['look', 'bow', 'open', 'rest', 'mistake', 'crossing', 'sinking', 'end'], TO = ['hand', 'bow', 'away'];
+const PART_OF = { slump: 'seat', away: 'cello', uneven: 'level', down: 'hand', rest: 'hand', off: 'hand', slip: 'hand' };
 export const MAX = 390, BUDGET = 220;
 const fin = (x) => typeof x === 'number' && Number.isFinite(x), arr = (x) => (Array.isArray(x) ? x : []);
 const n0 = (x) => (fin(x) ? String(Math.round(x * 100) / 100) : ''), num = (x) => (x === '' || x == null ? null : Number.isFinite(+x) ? +x : null);

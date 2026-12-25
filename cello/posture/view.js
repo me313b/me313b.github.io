@@ -85,7 +85,7 @@ export function goView(r, o = {}) {
     lim.length ? h('ul', { class: 'pr-limits' }, lim.map((t) => h('li', null, t))) : null);
 }
 
-const KIND = { slump: 'Sitting low', away: 'Cello pushed away', uneven: 'A shoulder up', down: 'Left hand down', off: 'Left hand off the neck', slip: 'Left hand sliding' };
+const KIND = { slump: 'Sitting low', away: 'Cello pushed away', uneven: 'A shoulder up', down: 'Left hand down', rest: 'Left hand resting on the cello', off: 'Left hand off the neck', slip: 'Left hand sliding' };
 /**
  * One tune: all its goes together, then each go.
  * @param {{title: string, at?: string, label?: string, report: object}[]} goes oldest first @param {{name?: string, title?: string}} [o]
