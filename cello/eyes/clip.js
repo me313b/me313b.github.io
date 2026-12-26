@@ -10,11 +10,38 @@
 
 export const CLIP = Object.freeze({ codec: 'vp8', width: 256, height: 320, fps: 12, bitrate: 100_000, keyEvery: 2, maxSecs: 150 });
 
+/* The whole picture of a take (round 9), for the close look after he has stopped playing: every frame the camera
+   took, at the camera's own sharpness where the computer has a chip for it (H.264 made by the graphics hardware), or
+   smaller and lighter where the page would have to make it itself. It is kept in memory only until the take has been
+   gone through again, never stored and never sent. Made by the same worker code as the small clip, with no crop. */
+export const FULL = Object.freeze({ fps: 30, keyEvery: 1, maxSecs: 150 });
+/**
+ * How this computer can film the whole picture of a camera `w` by `h`, or null when it cannot.
+ * @returns {Promise<object|null>} options for a ClipWorker
+ */
+export async function fullConfig(w, h) {
+  if (!(w > 0) || !(h > 0) || typeof VideoEncoder !== 'function') return null;
+  const even = (x) => Math.max(2, Math.round(x / 2) * 2), fit = (maxW) => { const k = Math.min(1, maxW / w); return [even(w * k), even(h * k)]; };
+  const tries = [];
+  for (const maxW of [1920, 1280]) { const [W, H] = fit(maxW); if (maxW === 1280 && w <= 1280 && tries.length) break; tries.push({ codec: W * H > 1280 * 720 ? 'avc1.640028' : 'avc1.42E01F', width: W, height: H, bitrate: W * H > 1280 * 720 ? 8_000_000 : 4_500_000, extra: { hardwareAcceleration: 'prefer-hardware', avc: { format: 'annexb' } }, made: 'chip' }); }
+  { const [W, H] = fit(960); tries.push({ codec: 'vp8', width: W, height: H, bitrate: 2_200_000, fps: 24, made: 'page' }); }
+  for (const t of tries) {
+    const o = Object.assign({}, FULL, t);
+    try {
+      const r = await VideoEncoder.isConfigSupported(Object.assign({ codec: o.codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: o.fps }, o.extra || {}));
+      if (!r || !r.supported) continue;
+      if (typeof VideoDecoder === 'function') { const d = await VideoDecoder.isConfigSupported({ codec: o.codec, codedWidth: o.width, codedHeight: o.height }); if (!d || !d.supported) continue; }
+      return o;
+    } catch { /* the next one */ }
+  }
+  return null;
+}
+
 /** Can this browser make a clip? */
 export async function clipSupported(o = CLIP) {
   try {
     if (typeof VideoEncoder !== 'function' || typeof VideoFrame !== 'function') return false;
-    const r = await VideoEncoder.isConfigSupported({ codec: o.codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: o.fps });
+    const r = await VideoEncoder.isConfigSupported(Object.assign({ codec: o.codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: o.fps }, o.extra || {}));
     return !!(r && r.supported);
   } catch { return false; }
 }
@@ -101,7 +128,7 @@ function clipWorkerMain() {
         },
         error: () => { T.failed = true; },
       });
-      T.enc.configure({ codec: o.codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: o.fps, latencyMode: 'realtime' });
+      T.enc.configure(Object.assign({ codec: o.codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: o.fps, latencyMode: 'realtime' }, o.extra || {}));
     } catch { T.failed = true; }
     return T;
   }

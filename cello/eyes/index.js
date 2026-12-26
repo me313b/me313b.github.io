@@ -18,9 +18,9 @@ import { viewVerdicts, Coach, KEYS } from './checks.js';
 import { viewOf } from './view.js';
 import { AutoFrame, CROP_ASPECT, toCrop } from './autoframe.js';
 import { Timeline } from './timeline.js';
-import { ClipRecorder, ClipWorker, workerClipPossible, CLIP, decodeClip } from './clip.js';
+import { ClipRecorder, ClipWorker, workerClipPossible, CLIP, decodeClip, fullConfig } from './clip.js';
 import { wordsFor, setupWords } from './words.js';
-import { openPose, canRun } from './model.js';
+import { openPose, openPoseClose, canRun } from './model.js';
 import { drawGuides, drawSetup } from './guides.js';
 import { personBox } from './autoframe.js';
 import { DRILLS, drillOf, HandRest } from './drill.js';
@@ -260,6 +260,16 @@ export async function film(opts = {}) {
   // cannot starve it); a browser without that films on the page instead
   const track = stream.getVideoTracks()[0], clipper = workerClipPossible() && track ? new ClipWorker(track) : null;
   const clipperReady = clipper ? clipper.open() : Promise.resolve(false);
+  // round 9, the close look: the whole picture of every take from the front is filmed too (a second worker, fed by the
+  // camera like the first), and kept in memory until the take has been gone through again, slowly, once he has stopped
+  let full = null;
+  const fullReady = role === 'front' && opts.close !== false && closeWanted() && clipper && track ? clipperReady.then(async (ok) => {
+    if (!ok || closed) return false;
+    const st = track.getSettings ? track.getSettings() : {}, o = await fullConfig(st.width || video.videoWidth, st.height || video.videoHeight);
+    if (!o || closed) return false;
+    const w = new ClipWorker(track, o); if (!(await w.open()) || closed) { w.close(); return false; }
+    full = w; return true;
+  }).catch(() => false) : Promise.resolve(false);
   const setPhase = (p) => { if (p === phase) return; phase = p; safe(opts.onState, { phase, view: lastView, role }); };
   safe(opts.onState, { phase, view: lastView, role });
   const W = watcher(video, {
@@ -282,11 +292,17 @@ export async function film(opts = {}) {
     const coach = new Coach(), startedAt = toClock(performance.now()); let done = false, lastBox = null, sure = 0, looks = 0, recOk = false, lastS = null, glimpses = 0;
     const inWorker = !!clipper, clipId = inWorker ? clipper.take() : null, rec = inWorker ? null : new ClipRecorder();
     const opening = inWorker ? clipperReady : rec.open().then((ok) => { recOk = ok; return ok; });
+    // (the whole picture, for the close look; and what the live looks knew that the film does not hold: what was heard,
+    // and where the crop round him was)
+    let fullId = null; const heardLog = [], boxLog = [];
+    // (not on a computer where a look already takes long: there the film's making would take from the listening)
+    fullReady.then((ok) => { if (ok && full && !done && (!(W.S.lastMs > 160) || opts.close === 'always' || globalThis.__CS_CLOSE__ === 'always')) fullId = full.take(); });
     const t = {
       _look(look) {
         if (done) return; const at = toClock(look.perf); if (at < startedAt - 0.15) return;   // a picture taken before the take began
         looks++; if (look.timeSure) sure++;
         tl.cam = look.cam; lastBox = look.box; if (inWorker) clipper.box(look.box, look.cam.w, look.cam.h);
+        heardLog.push([at, look.sounding, look.fingered]); boxLog.push([at, look.box.x, look.box.y, look.box.w, look.box.h]);
         tl.add(lastS = { t: at, lm: look.lm, box: look.box, verdicts: look.verdicts, bow: look.bow && look.bow.ok ? look.bow.angle : null, cello: look.cello && look.cello.ok ? look.cello.angle : null, sounding: look.sounding, gap: look.gap, hand: look.hand ? { round: look.hand.round, flat: look.hand.flat } : null, head: look.head, drill: look.drill });
         coach.step(look.verdicts, at, look.view !== 'nobody' && look.view !== 'head');
       },
@@ -312,9 +328,22 @@ export async function film(opts = {}) {
         const secs = Math.max(0.5, endAt - startedAt);
         if (role === 'front' && (looks + glimpses) / secs >= FINE_RATE) safe(() => { const was = tl.hz; tl.hz = FINE_HZ; let fine = null; try { fine = tl.toJSON({ fine: true, takeId, from: startedAt - shift, to: endAt - shift, clockSd: looks && sure / looks > 0.8 ? 0.03 : 0.06 }); } finally { tl.hz = was; } if (fine) { fine.clock = pose.clock; Object.defineProperty(pose, 'fine', { value: fine, enumerable: false, writable: true, configurable: true }); } });
         if (clip) { clip.t0 = Math.round((clip.t0 - shift) * 1000) / 1000; clip.clock = pose.clock; clip.keys = clip.chunks.filter((c) => c.key).length; clip.made = inWorker ? 'worker' : 'page'; }
+        // round 9: pose.close() goes through the whole picture of this take again and gives a surer pose in its place.
+        // It rides on the pose like `fine` (not kept, not sent). The film is let go as soon as it has been used
+        if (full && fullId) safe(() => {
+          const K = toClock(0), hold = holdFull(full.stop(fullId)), ctx = { role, cam: tl.cam, crop: { w: CLIP.width, h: CLIP.height }, takeId, from: startedAt - shift, to: endAt - shift, clock: pose.clock, drill: myDrill,
+            heard: heardLog.map((x) => [x[0] - shift, x[1], x[2]]), boxes: boxLog.map((x) => [x[0] - shift, x[1], x[2], x[3], x[4]]) };
+          let run = null;
+          const close = (o = {}) => (run = run || (async () => {
+            const fc = await hold.take(); if (!fc) return null;
+            fc.t0 = K + (fc.t0Epoch - performance.timeOrigin) / 1000 - shift;
+            try { return await closeLook(fc, Object.assign({}, ctx, o)); } catch (err) { safe(() => console.warn('eyes: the close look', err)); return null; }
+          })());
+          Object.defineProperty(pose, 'close', { value: close, enumerable: false, writable: true, configurable: true });
+        });
         return { pose, video: clip, facts: coach.facts() };
       },
-      cancel() { if (done) return; done = true; takes.delete(t); endDrill(); if (inWorker) clipper.cancel(clipId); else rec.cancel(); },
+      cancel() { if (done) return; done = true; takes.delete(t); endDrill(); if (inWorker) clipper.cancel(clipId); else rec.cancel(); if (full && fullId) full.cancel(fullId); },
       /** The clip's progress (for tests). */
       clipStats: () => (inWorker ? clipper.stats() : Promise.resolve({ chunks: rec.chunks ? rec.chunks.length : 0 })),
     };
@@ -325,10 +354,10 @@ export async function film(opts = {}) {
   function close() {
     if (closed) return; closed = true;
     for (const t of [...takes]) t.cancel();
-    clearInterval(tick); if (clipper) clipper.close(); W.stop(); safe(() => stream.getTracks().forEach((tr) => tr.stop())); safe(() => { video.srcObject = null; video.remove(); });
+    clearInterval(tick); if (clipper) clipper.close(); fullReady.then(() => { if (full) { const f = full; full = null; setTimeout(() => f.close(), 6000); } }); W.stop(); safe(() => stream.getTracks().forEach((tr) => tr.stop())); safe(() => { video.srcObject = null; video.remove(); });
     setPhase('closed');
   }
-  return { ok: true, role, take, close, hear: W.hear, state: () => ({ role, phase, view: lastView, frames: W.S.frames, ms: W.S.frames ? Math.round(W.S.ms / W.S.frames) : 0, model: !!W.S.pose, hands: !!W.S.hands, face: !!W.S.face, drill: W.S.drill, closed, takes: takes.size, capture: W.S.rvfc }) };
+  return { ok: true, role, take, close, hear: W.hear, state: () => ({ role, phase, view: lastView, full: !!full, frames: W.S.frames, ms: W.S.frames ? Math.round(W.S.ms / W.S.frames) : 0, model: !!W.S.pose, hands: !!W.S.hands, face: !!W.S.face, drill: W.S.drill, closed, takes: takes.size, capture: W.S.rvfc }) };
 }
 
 /* ---------- warming the model before any camera opens ---------- */
@@ -472,6 +501,176 @@ export async function preview(host, opts = {}) {
   });
   function stop() { if (S.stopped) return; S.stopped = true; W.stop(); safe(() => stream.getTracks().forEach((t) => t.stop())); safe(() => { video.srcObject = null; }); safe(() => box.remove()); }
   return { ok: true, stop, state: () => Object.assign({ role, model: !!W.S.pose, looks: W.S.frames }, S) };
+}
+
+/* ---------- the close look (round 9): a take's whole film gone through again, slowly ---------- */
+
+// the whole pictures of takes not yet gone through, in memory: at most forty of them and 500 MB in all (a film of half
+// a minute is 20 to 30 MB at the camera's own sharpness); beyond that the oldest are let go, and keep their live pose
+const fulls = [], FULL_KEEP = { takes: 40, bytes: 500e6 };
+function trimFulls() {
+  const size = () => fulls.reduce((a, h) => a + (h.clip && h.clip.bytes ? h.clip.bytes : 0), 0);
+  while (fulls.length > FULL_KEEP.takes || (fulls.length > 1 && size() > FULL_KEEP.bytes)) { const old = fulls.shift(); old.clip = null; old.p = Promise.resolve(null); }
+}
+function holdFull(promise) {
+  const h = { p: promise, clip: undefined, take: async () => { if (h.clip === undefined) h.clip = await h.p.catch(() => null); const c = h.clip; h.clip = null; h.p = Promise.resolve(null); const i = fulls.indexOf(h); if (i >= 0) fulls.splice(i, 1); return c; } };
+  promise.then((c) => { if (h.clip === undefined) h.clip = c || null; trimFulls(); }, () => { h.clip = null; });
+  fulls.push(h); trimFulls();
+  return h;
+}
+/** Is the close look wanted on this computer? (`?close=off` in the room's address switches it off and is remembered; `?close=on` brings it back.) */
+export function closeWanted() {
+  try { const q = new URLSearchParams(globalThis.location.search).get('close'); if (q === 'off' || q === 'on') globalThis.localStorage.setItem('cs.close', q); return globalThis.localStorage.getItem('cs.close') !== 'off'; } catch { return true; }
+}
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// every frame of a film, one at a time and in order: `fn(frame, seconds from its start)` is waited for before the next
+async function eachFrame(clip, fn) {
+  const q = []; let wake = null, bad = false, ended = false, i = 0, n = 0, flushing = false;
+  const poke = () => { if (wake) { const w = wake; wake = null; w(); } };
+  const dec = new VideoDecoder({ output: (f) => { q.push(f); poke(); }, error: () => { bad = true; poke(); } });
+  try {
+    dec.configure(clip.decoderConfig);
+    for (;;) {
+      while (!bad && i < clip.chunks.length && dec.decodeQueueSize < 3 && q.length < 3) { const c = clip.chunks[i++]; dec.decode(new EncodedVideoChunk({ type: c.key ? 'key' : 'delta', timestamp: Math.round(c.t * 1e6), data: c.data })); }
+      if (!bad && i >= clip.chunks.length && !flushing) { flushing = true; dec.flush().then(() => { ended = true; poke(); }, () => { bad = true; poke(); }); }
+      if (!q.length) { if (ended || bad) break; await new Promise((r) => { wake = r; setTimeout(r, 4000); }); if (!q.length && !ended && !bad && dec.decodeQueueSize === 0 && i >= clip.chunks.length && flushing) continue; continue; }
+      const f = q.shift();
+      try { await fn(f, f.timestamp / 1e6); n++; } finally { try { f.close(); } catch { /* gone */ } }
+    }
+  } catch { bad = true; }
+  for (const f of q) { try { f.close(); } catch { /* gone */ } }
+  try { if (dec.state !== 'closed') dec.close(); } catch { /* gone */ }
+  return { ok: n > 0, frames: n, bad };
+}
+
+/**
+ * The landmarks of a whole film, steadied from both sides (a recording can be: nothing lags): a point that jumps for
+ * one frame and comes back is put between its neighbours, then each point is averaged with the frames just before
+ * and after it, the nearer and the clearer counting more. Quick enough moves (a glance) keep their shape.
+ * @param {{t: number, lm: number[][]|null}[]} frames changed in place
+ */
+export function steady(frames) {
+  const n = frames.length; if (n < 3) return frames;
+  const P = frames[0].lm ? frames[0].lm.length : (frames.find((f) => f.lm) || { lm: [] }).lm.length;
+  const raw = frames.map((f) => (f.lm ? f.lm.map((p) => p.slice()) : null)), med3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+  for (let k = 0; k < P; k++) for (let c = 0; c < 3; c++) {
+    for (let i = 1; i < n - 1; i++) { const a = raw[i - 1], b = raw[i], d = raw[i + 1]; if (!a || !b || !d || frames[i + 1].t - frames[i - 1].t > 0.25) continue; const m = med3(a[k][c], b[k][c], d[k][c]); if (Math.abs(b[k][c] - m) > 0.025) frames[i].lm[k][c] = m; }
+  }
+  const src = frames.map((f) => (f.lm ? f.lm.map((p) => p.slice()) : null)), SD = 0.04;
+  for (let i = 0; i < n; i++) {
+    if (!src[i]) continue;
+    for (let k = 0; k < P; k++) {
+      let sx = 0, sy = 0, sz = 0, sw = 0;
+      for (let j = Math.max(0, i - 3); j <= Math.min(n - 1, i + 3); j++) { const q = src[j], dt = frames[j].t - frames[i].t; if (!q || Math.abs(dt) > 0.11) continue; const w = Math.exp(-0.5 * (dt / SD) ** 2) * (q[k][3] >= 0.5 ? 1 : 0.3); sx += w * q[k][0]; sy += w * q[k][1]; sz += w * q[k][2]; sw += w; }
+      if (sw > 0) { frames[i].lm[k][0] = sx / sw; frames[i].lm[k][1] = sy / sw; frames[i].lm[k][2] = sz / sw; }
+    }
+  }
+  return frames;
+}
+
+/**
+ * Go through the whole film of one take again, with nothing to keep pace with: every frame the camera took goes
+ * through the heaviest pose model; the landmarks are steadied over the whole take; then every frame is judged with
+ * the hand and face readers on all of them (live, they take turns), the cello and bow finders, the view and the
+ * checks, as live. Gives a pose timeline in place of the live one, on the same clock and with the same crop.
+ * It stands aside while a take is being filmed (`idle`), and lets the page breathe between frames.
+ * @param {object} clip the whole picture, as ClipWorker gave it, with `t0` on the take's clock
+ * @param {{role, cam: {w, h}, crop, takeId, from, to, clock, drill, heard: [t, sounding, fingered][], boxes: [t, x, y, w, h][],
+ *   idle?: () => boolean, onProgress?: (done: number, all: number) => void}} c
+ * @returns {Promise<{pose: object, stats: object}|null>}
+ */
+export async function closeLook(clip, c = {}) {
+  if (!clip || !Array.isArray(clip.chunks) || !clip.chunks.length || !clip.decoderConfig || typeof VideoDecoder !== 'function') return null;
+  const t00 = performance.now(), role = c.role === 'side' ? 'side' : 'front', CW = (c.cam && c.cam.w) || clip.width, CH = (c.cam && c.cam.h) || clip.height, RW = clip.width, RH = clip.height, kx = RW / CW, ky = RH / CH;
+  const drill = drillOf(c.drill), D = drill ? DRILLS[drill] : null, rest = new HandRest(), total = clip.chunks.length * 2;
+  // (it waits while a take is being filmed, and after each frame gives the page a quarter of the time the frame took)
+  let lastMs = 0;
+  const aside = async () => { let waited = 0; while (typeof c.idle === 'function' && safe(c.idle) === false && waited < 72e5) { await nap(500); waited += 500; } await nap(Math.min(60, Math.max(0, Math.round(lastMs / 4)))); };
+  const mk = (w, h, o) => { const cv = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(el('canvas'), { width: w, height: h }); return [cv, cv.getContext('2d', o)]; };
+  let pose = null, heavy = false;
+  try { pose = await openPoseClose(); heavy = true; } catch { try { pose = await openPose({ key: 'close:' + role }); } catch { return null; } }
+  const [src, sctx] = mk(RW, RH, { alpha: false });
+  let done = 0;
+  try {
+    // once through for his body alone
+    safe(() => pose.reset());
+    // (how many of the frames: all of them where a look at one takes under a twentieth of a second, every second or
+    // third one on a slower computer, so a take is gone through in a few times its own length at most)
+    const all = []; let stride = 1, timed = 0, spent = 0, idx = 0;
+    const a = await eachFrame(clip, async (f, t) => {
+      if (idx++ % stride !== 0) { all.push({ t, lm: null, skip: true }); safe(c.onProgress, ++done, total); return; }
+      await aside(); sctx.drawImage(f, 0, 0, RW, RH);
+      const t1 = performance.now(), lm = await pose.send(src); lastMs = performance.now() - t1; spent += lastMs;
+      const every = c.every > 0 ? c.every : globalThis.__CS_CLOSE_EVERY__ > 0 ? globalThis.__CS_CLOSE_EVERY__ : 0;   // (asked for outright, by a test)
+      if (every) stride = Math.round(every); else if (++timed === 10) { const per = spent / 10; stride = per <= 50 ? 1 : per <= 100 ? 2 : 3; }
+      all.push({ t, lm }); safe(c.onProgress, ++done, total);
+    });
+    const frames = all.filter((f) => !f.skip);
+    if (!a.ok || !frames.some((f) => f.lm)) return null;
+    steady(frames);
+    // and again, with his body known: the view, the cello, the bow, his hand, his face, the checks
+    const [work, wctx] = mk(WORK_W, WORK_H, { willReadFrequently: true }), g = new Float32Array(WORK_W * WORK_H);
+    const [hcan, hctx] = mk(HAND_CROP, HAND_CROP), [fcan, fctx] = mk(FACE_CROP, FACE_CROP);
+    let hands = null, face = null, auto = new AutoFrame(CW, CH), k = 0, looks = 0, handN = 0, faceN = 0;
+    const tl = new Timeline({ cam: { w: CW, h: CH }, crop: c.crop || { w: CLIP.width, h: CLIP.height }, camera: role, drill }), leans = [];
+    const boxes = Array.isArray(c.boxes) ? c.boxes : [], heardL = Array.isArray(c.heard) ? c.heard : [];
+    let bi = 0, hi = 0;
+    const boxAt = (T) => { while (bi + 1 < boxes.length && boxes[bi + 1][0] <= T) bi++; const b = boxes[bi]; return b && Math.abs(b[0] - T) < 2.5 ? { x: b[1], y: b[2], w: b[3], h: b[4] } : null; };
+    const heardAt = (T) => { while (hi + 1 < heardL.length && heardL[hi + 1][0] <= T) hi++; const h = heardL[hi]; return h && Math.abs(h[0] - T) < 0.7 ? { sounding: h[1], fingered: h[2] } : { sounding: null, fingered: null }; };
+    try {
+      const b2 = await eachFrame(clip, async (f, t) => {
+        const F = all[k++]; if (!F || F.skip) { safe(c.onProgress, ++done, total); return; }
+        await aside(); const t1 = performance.now();
+        sctx.drawImage(f, 0, 0, RW, RH);
+        const T = clip.t0 + t, lm = F.lm, bCam = lm ? bodyFrom(lm, CW, CH) : null, found = auto.update(bCam, T), box = boxAt(T) || found, snd = heardAt(T);
+        wctx.drawImage(src, box.x * kx, box.y * ky, box.w * kx, box.h * ky, 0, 0, WORK_W, WORK_H);
+        const img = wctx.getImageData(0, 0, WORK_W, WORK_H), lmCrop = toCrop(lm, box, CW, CH);
+        const b = lmCrop ? bodyFrom(lmCrop, WORK_W, WORK_H) : null, frame = framing(b), vw = viewOf(bCam);
+        let light = 0; for (let i = 0; i < img.data.length; i += 4 * 97) light += img.data[i] + img.data[i + 1] + img.data[i + 2]; light /= (img.data.length / (4 * 97)) * 3;
+        const dark = light < 38;
+        let cello = null, bow = null, m = null;
+        if (b && !dark && (vw.can.cello || vw.can.straight)) { grey(img, g); cello = findCello(img, b, g); if (cello.ok && (!leans.length || T - leans[leans.length - 1][0] >= 0.09)) leans.push([T, cello.angle]); bow = findBow(img, b, cello, g); }
+        while (leans.length && (leans[0][0] < T - 6 || leans.length > 7)) leans.shift();
+        if (frame.ok && !dark) m = measures(b);
+        const gap = b && !dark && vw.can.away ? sideGap(img, b) : null;
+        const r = D ? rest.add(T, m ? b : null) : null;
+        // his left hand, in every frame it can be seen in
+        let hand = null;
+        if (role === 'front' && b && !dark && vw.can.hand) {
+          if (hands === null) { try { hands = await openHands({ key: 'close' }); } catch { hands = false; } }
+          const hb = hands ? handBox(bCam) : null;
+          if (hb) {
+            hctx.fillStyle = '#000'; hctx.fillRect(0, 0, HAND_CROP, HAND_CROP); hctx.drawImage(src, hb.x * kx, hb.y * ky, hb.w * kx, hb.h * ky, 0, 0, HAND_CROP, HAND_CROP);
+            const hl = await hands.send(hcan);
+            hand = hl ? handFrame(hl.map((q) => [q[0] * HAND_CROP, q[1] * HAND_CROP, q[2] * HAND_CROP])) : null; if (hand) handN++;
+          }
+        }
+        // his face, in every frame he is seen from the front in
+        let head = null;
+        if (role === 'front' && b && !dark && (vw.view === 'front' || vw.view === 'partly' || vw.view === 'angled')) {
+          if (face === null) { try { face = await openFace({ key: 'close' }); } catch { face = false; } }
+          const fb = face ? faceBox(bCam) : null;
+          if (fb) {
+            fctx.fillStyle = '#000'; fctx.fillRect(0, 0, FACE_CROP, FACE_CROP); fctx.drawImage(src, fb.x * kx, fb.y * ky, fb.w * kx, fb.h * ky, 0, 0, FACE_CROP, FACE_CROP);
+            const fl = await face.send(fcan);
+            head = fl ? headFrom(fl) : null; if (head) { head.box = fb; faceN++; }
+          }
+        }
+        const v = viewVerdicts({ frame: dark ? { ok: false, why: 'dark' } : frame, m, b, bow, lean: leanOf(leans, T), sounding: snd.sounding, fingered: snd.fingered, gap: gap && gap.ok ? gap.gap : null, hand, drill, rest: r }, dark ? { view: 'nobody', can: {} } : vw);
+        tl.add({ t: T, lm, box, verdicts: v, bow: bow && bow.ok ? bow.angle : null, cello: cello && cello.ok ? cello.angle : null, sounding: snd.sounding, gap: gap && gap.ok ? gap.gap : null, hand: hand ? { round: hand.round, flat: hand.flat } : null, head, drill });
+        if (lm) looks++;
+        lastMs = performance.now() - t1; safe(c.onProgress, ++done, total);
+      });
+      if (!b2.ok || !tl.size) return null;
+    } finally { if (hands) safe(() => hands.close()); if (face) safe(() => face.close()); }
+    const from = Number.isFinite(c.from) ? c.from : clip.t0, to = Number.isFinite(c.to) ? c.to : clip.t0 + (clip.secs || 0);
+    const out = tl.toJSON({ takeId: c.takeId || null, from, to, clockSd: 0.02 });
+    if (c.clock) out.clock = c.clock;
+    out.close = 1;   // (this pose is from the close look)
+    if (role === 'front') safe(() => { const was = tl.hz; tl.hz = FINE_HZ; let fine = null; try { fine = tl.toJSON({ fine: true, takeId: c.takeId || null, from, to, clockSd: 0.02 }); } finally { tl.hz = was; } if (fine) { fine.clock = out.clock; fine.close = 1; Object.defineProperty(out, 'fine', { value: fine, enumerable: false, writable: true, configurable: true }); } });
+    return { pose: out, stats: { frames: frames.length, of: all.length, stride, looks, hands: handN, faces: faceN, heavy, size: [RW, RH], codec: clip.codec, secs: Math.round((performance.now() - t00) / 100) / 10, film: clip.secs } };
+  } finally { safe(() => pose.close && pose.close()); }
 }
 
 /* ---------- judging a kept clip again (round 6, for A10's labelled clips) ---------- */

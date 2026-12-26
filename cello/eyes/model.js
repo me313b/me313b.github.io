@@ -106,3 +106,38 @@ export async function openPose(opt = {}) {
     },
   };
 }
+
+
+/* The close look's own pose model (round 9): the heaviest one, for going through a take's film again once he has
+   stopped playing, when nothing has to keep pace. It is a second model beside the live one (which keeps its
+   tracking), loaded the first time a take is gone through again, and it does no smoothing of its own: the film is
+   smoothed afterwards from both sides. */
+let heavy = null, heavyQueue = Promise.resolve();
+/**
+ * @returns {Promise<{send(source): Promise<number[][]|null>, reset(): void, close(): void, heavy: true}>} rejects when it cannot load
+ */
+export async function openPoseClose() {
+  const base = modelBase();
+  if (!heavy) heavy = oneStart(async () => {
+    if (!globalThis.Pose) { loading = loading || loadScript(base + FILES + 'pose.js'); try { await loading; } catch (err) { loading = null; throw err; } }
+    const Pose = globalThis.Pose;
+    if (typeof Pose !== 'function') throw new Error('pose model missing');
+    const pose = new Pose({ locateFile: (f) => base + FILES + f });
+    pose.setOptions({ modelComplexity: 2, smoothLandmarks: false, enableSegmentation: false, smoothSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5, selfieMode: false });
+    const box = { pose, last: null };
+    pose.onResults((r) => { box.last = r && r.poseLandmarks ? r.poseLandmarks.map((p) => [p.x, p.y, p.z, p.visibility == null ? 1 : p.visibility]) : null; });
+    await pose.initialize(); await firstLook(pose); box.last = null;
+    return box;
+  }).catch((err) => { heavy = null; throw err; });
+  const box = await heavy;
+  return {
+    heavy: true,
+    send(source) {
+      const turn = heavyQueue.then(async () => { box.last = null; await box.pose.send({ image: source }); return box.last; });
+      heavyQueue = turn.catch(() => null);
+      return turn;
+    },
+    reset() { try { box.pose.reset(); } catch { /* fine */ } },
+    close() { /* kept for the visit: the next take is gone through with it too */ },
+  };
+}

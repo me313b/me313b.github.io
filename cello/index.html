@@ -31992,6 +31992,33 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
     return p;
   }
   var stillMaking = () => making.size;
+  var closeQueue = Promise.resolve(), closeLeft = 0, closeDone = 0;
+  var closeIdle = () => {
+    try {
+      if (document.querySelector('[data-phase="quiet"], [data-phase="countin"], [data-phase="live"]')) return false;
+      return !!document.querySelector('.done__take, [data-state="verdict"]');
+    } catch {
+      return true;
+    }
+  };
+  function closeLater(job) {
+    closeLeft++;
+    const p = closeQueue.then(() => Promise.race([job(), new Promise((r) => setTimeout(r, 36e5))])).catch(() => null).finally(() => {
+      closeLeft--;
+      closeDone++;
+    });
+    closeQueue = p;
+    return p;
+  }
+  var closeBusy = () => closeLeft;
+  async function closeReady(ms3, onTick, stop) {
+    const end = Date.now() + ms3;
+    while (closeLeft && Date.now() < end && !(stop && stop())) {
+      if (onTick) onTick(closeLeft);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return closeLeft === 0;
+  }
   async function soundsReady(ms3 = 15e3) {
     const end = Date.now() + ms3;
     while (making.size && Date.now() < end) await Promise.race([Promise.allSettled([...making]), new Promise((r) => setTimeout(r, Math.max(0, end - Date.now())))]);
@@ -36127,7 +36154,10 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         const pf = pendingFilm, ps = filmSide ? pendingSide : null, tapeT0 = out2.tape && Number.isFinite(out2.tape.t0) ? out2.tape.t0 : null;
         pendingFilm = null;
         pendingSide = null;
-        track2(keepFilm(pf, out2, rec, soundP, tapeT0).then(() => ps ? keepSide(ps, out2, rec, soundP, tapeT0) : null).then(() => assessTake(rec)).then(() => postureOfTake(rec)));
+        track2(keepFilm(pf, out2, rec, soundP, tapeT0).then(() => ps ? keepSide(ps, out2, rec, soundP, tapeT0) : null).then(() => assessTake(rec)).then(() => {
+          lookClosely(rec);
+          return postureOfTake(rec);
+        }));
       }
       return rec;
     }
@@ -36366,6 +36396,44 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
       if (!dead) {
         stage.dataset.filmSide = kept ? "kept" : "none:store";
         stage.dataset.filmSidePose = f.pose ? String(f.pose.n) : "0";
+      }
+    }
+    function lookClosely(rec) {
+      try {
+        const f = takeFilms.id === rec.id ? takeFilms.front : null, sidePose = takeFilms.id === rec.id && takeFilms.side ? takeFilms.side.pose || null : null;
+        const closer = f && f.pose && typeof f.pose.close === "function" ? f.pose.close : null;
+        if (!closer) return;
+        const sid = session.id, exp = ctx2 && ctx2.exp;
+        stage.dataset.closeAsked = String((Number(stage.dataset.closeAsked) || 0) + 1);
+        closeLater(async () => {
+          const r = await closer({ idle: closeIdle });
+          if (!r || !r.pose) return;
+          const p = r.pose;
+          p.firstBeat = f.pose.firstBeat;
+          p.takeId = rec.id;
+          f.pose = p;
+          await films.put(sid, rec.id, f, rec.at);
+          const P4 = await loadPosture();
+          if (P4) {
+            const fp = p.fine ? Object.assign({}, p.fine, { firstBeat: p.firstBeat, takeId: p.takeId }) : p;
+            const fb = Number.isFinite(fp.firstBeat) ? fp.firstBeat : sidePose && Number.isFinite(sidePose.firstBeat) ? sidePose.firstBeat : null;
+            const kept = postureRef();
+            const a = P4.assess({ front: fp, side: sidePose, notes: fb == null ? [] : postureNotes(rec, exp, fb, deps2.music), ref: kept ? kept.ref : null });
+            if (a) {
+              postureKept.set(rec.id, a);
+              if (postureKept.size > 80) postureKept.delete(postureKept.keys().next().value);
+              rec.x = Object.assign({}, rec.x, { posture: P4.pack(a) });
+              app2.save();
+              if (!dead && shownRec === rec && stage.dataset.state === "verdict") postureChip(rec);
+            }
+          }
+          if (!dead) {
+            stage.dataset.close = String((Number(stage.dataset.close) || 0) + 1);
+            stage.dataset.closeStats = JSON.stringify(r.stats || {});
+          }
+        });
+      } catch (err) {
+        log3.warn("room", "close look", err);
       }
     }
     async function assessTake(rec) {
@@ -37049,6 +37117,22 @@ try { registerProcessor('${PROCESSOR}', CelloStarMic); } catch (e) { /* already 
         let t = "", sent = 0, leftOut = 0;
         const withSound = sendsSound(session.pack), withFilm = filmsOn(session.pack);
         if (withSound || withFilm) {
+          if (withFilm && closeBusy()) try {
+            const t0c = Date.now();
+            let skip = false;
+            const no = Button({ label: "Do not wait", kind: "quiet", size: "m", id: "close-skip", onClick: () => {
+              skip = true;
+            } });
+            status.after(no);
+            await closeReady(3e5, (n) => {
+              status.textContent = "Looking carefully at the film of your playing. " + n + (n === 1 ? " go" : " goes") + " still to look at.";
+            }, () => skip || dead);
+            no.remove();
+            el.dataset.closeWaited = String(Date.now() - t0c);
+            if (dead) return { t: "" };
+          } catch (err) {
+            log3.warn("room", "close look wait", err);
+          }
           if (stillMaking()) {
             status.textContent = W3.done.preparing;
             const t0 = Date.now();
