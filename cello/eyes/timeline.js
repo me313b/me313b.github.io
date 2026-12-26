@@ -18,7 +18,10 @@ export const CHECKS_VERSION = 'eyes 6.1';
     moments and the grown ups' taps on them are kept apart from a played take's. */
 export const DRILL_VERSION = 'eyesdrill 6.1';
 /** The landmarks kept, in this order (BlazePose names; his right arm is the bow arm). */
-export const POINTS = Object.freeze(['nose', 'lEar', 'rEar', 'lShoulder', 'rShoulder', 'lElbow', 'rElbow', 'lWrist', 'rWrist', 'lHip', 'rHip']);
+// (the first eleven are what the checks and the lines use; the rest are kept so a picture of him can be posed more
+// naturally afterwards: which way each hand points, where his knees and feet are)
+export const POINTS = Object.freeze(['nose', 'lEar', 'rEar', 'lShoulder', 'rShoulder', 'lElbow', 'rElbow', 'lWrist', 'rWrist', 'lHip', 'rHip',
+  'lPinky', 'rPinky', 'lIndex', 'rIndex', 'lKnee', 'rKnee', 'lAnkle', 'rAnkle']);
 /** The checks in a timeline: posture (tall, cello, straight, bowarm, elbow, level, feet) and the bow arm's path. */
 export const CHECKS = Object.freeze(['tall', 'cello', 'straight', 'bowarm', 'elbow', 'level', 'feet', 'away', 'look', 'home', 'hand', 'path']);
 const SURE = { high: 0.9, medium: 0.7, low: 0.5 };
@@ -74,7 +77,7 @@ export class Timeline {
       out.sound += !s || s.sounding == null ? '?' : s.sounding ? 's' : 'q';
       if (b) {
         const p = []; let v = '';
-        for (const name of POINTS) { const q = lm[LM[name]]; p.push(r0(((q[0] * CW - box.x) / box.w) * 1000), r0(((q[1] * CH - box.y) / box.h) * 1000)); v += String(Math.max(0, Math.min(9, Math.round((q[3] == null ? 1 : q[3]) * 9)))); }
+        for (const name of POINTS) { const q = lm[LM[name]] || [NaN, NaN, 0, 0]; p.push(r0(((q[0] * CW - box.x) / box.w) * 1000), r0(((q[1] * CH - box.y) / box.h) * 1000)); v += String(Math.max(0, Math.min(9, Math.round((q[3] == null ? 1 : q[3]) * 9)))); }
         out.pts.push(p); out.vis.push(v);
       } else { out.pts.push(null); out.vis.push(null); }
       const m = b && vw.view !== 'nobody' && vw.view !== 'head' ? measures(b) : null, fwd = b && vw.view === 'side' ? headForward(b) : null;
